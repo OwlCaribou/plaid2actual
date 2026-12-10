@@ -2,11 +2,12 @@ services:
   plaid2actual:
     image: owlcaribou/plaid2actual:latest
     ports:
-      # The web UI. To use another host port, change the first number only, e.g. "127.0.0.1:8080:3000"
-      - "127.0.0.1:3000:3000"
+      - "3000:3000"
     volumes:
-      # Your account, settings, linked banks and sync state. Credentials are encrypted with your password.
       - ./config:/config
+    environment:
+      # Your timezone, from the IANA database, e.g. America/Chicago -- https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List
+      - TZ=
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
