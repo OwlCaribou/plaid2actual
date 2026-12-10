@@ -1,7 +1,8 @@
 /**
  * End-to-end tests against real services: Plaid's Sandbox and a real Actual server.
  * Run by .github/workflows/integration.yml; skipped unless these are set:
- *   PLAID_SANDBOX_CLIENT_ID, PLAID_SANDBOX_SECRET  Plaid Sandbox keys (GitHub environment secrets)
+ *   PLAID_SANDBOX_CLIENT_ID, PLAID_SANDBOX_SECRET  Plaid Sandbox keys (from the PLAID_CLIENT_ID and PLAID_CLIENT_SECRET
+ *                                                   secrets of the "sandbox" GitHub environment)
  *   ACTUAL_TEST_SERVER_URL, ACTUAL_TEST_PASSWORD    a throwaway Actual server started by the workflow
  *
  * Never log secrets, access tokens or raw Plaid errors here: CI logs are visible to everyone with read access.
