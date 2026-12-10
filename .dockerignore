@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!index.js
+!cli.js
+!config.js
+!actual.js
+!plaid.js
+!docker-entrypoint.sh
+!public/
