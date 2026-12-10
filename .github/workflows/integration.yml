@@ -8,9 +8,6 @@ name: Sandbox Integration Tests
 on:
   push:
     branches: [main]
-  schedule:
-    # Daily, to catch changes on Plaid's or Actual's side.
-    - cron: "23 7 * * *"
   workflow_dispatch:
 
 permissions:
