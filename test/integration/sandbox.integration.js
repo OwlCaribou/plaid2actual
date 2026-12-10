@@ -71,6 +71,8 @@ async function bootstrapActualServer() {
 
 /** Create a budget with two accounts on the Actual server. */
 async function createBudgetOnServer(dataDir) {
+    // Actual creates the budget's folder inside dataDir, but not dataDir itself.
+    fs.mkdirSync(dataDir, { recursive: true });
     await actualApi.init({ serverURL: env.ACTUAL_TEST_SERVER_URL, password: env.ACTUAL_TEST_PASSWORD, dataDir, verbose: false });
     try {
         await actualApi.runImport(BUDGET_NAME, async () => {
