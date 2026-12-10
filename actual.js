@@ -1,10 +1,9 @@
 import * as actual from "@actual-app/api";
 import fs from "node:fs";
-import inquirer from "inquirer";
-import { getAppConfigFromEnv, actualDataDir, ConfigError } from "./config.js";
+import path from "node:path";
 
 /**
- * Budgets on the Actual server as prompt choices ({name, value: sync id}), one per budget.
+ * Budgets on the Actual server as choices ({name, value: sync id}), one per budget.
  * getBudgets() lists local copies and server files, so the same budget can appear twice.
  * @param {Array<{name: string, groupId?: string}>} budgets
  */
@@ -16,69 +15,83 @@ export function budgetChoices(budgets) {
     return [...byGroup.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Ask which budget on the Actual server to import into. */
-async function pickBudget(actualInstance, config) {
-    if (!process.stdin.isTTY) {
-        throw new ConfigError("No Actual budget selected yet. Run `setup` first.");
-    }
-    const choices = budgetChoices(await actualInstance.getBudgets());
-    if (!choices.length) {
-        throw new ConfigError("No budgets found on the Actual server. Create one in Actual (and sync it) first.");
-    }
-    if (choices.length === 1) {
-        console.log(`Using Actual budget "${choices[0].name}".`);
-        return choices[0].value;
-    }
-    const { budgetId } = await inquirer.prompt({
-        type: "select",
-        name: "budgetId",
-        message: `Which Actual budget should ${config.get("user").replace(/_(sandbox|production)$/, "")} import into?`,
-        choices,
-    });
-    return budgetId;
+/** Raised for Actual server problems (unreachable, wrong password, budget not found). */
+export class ActualError extends Error {
+    name = "ActualError";
 }
 
 /**
- * Connect to the Actual server and download the user's budget. The first time, asks which budget to use and remembers it.
- * @returns {Promise<typeof actual>}
+ * Runs work against Actual servers. @actual-app/api is a process-wide singleton, so every use goes through
+ * one queue: two users, or a scheduled import and a UI request, never touch it at the same time.
+ *
+ * @param {{dataRoot: string, api?: typeof actual}} opts `dataRoot` holds one budget cache folder per user
  */
-export async function initialize(config) {
-    const appConfig = getAppConfigFromEnv();
+export function createActualRunner({ dataRoot, api = actual }) {
+    let queue = Promise.resolve();
+    const exclusive = (fn) => {
+        const run = queue.then(fn);
+        queue = run.catch(() => {});
+        return run;
+    };
 
-    try {
-        const dataDir = actualDataDir(config.get("user"));
+    async function connect(userId, settings) {
+        const dataDir = path.join(dataRoot, userId);
         fs.mkdirSync(dataDir, { recursive: true });
-        await actual.init({
-            serverURL: appConfig.ACTUAL_SERVER_URL,
-            password: appConfig.ACTUAL_SERVER_PASSWORD,
-            dataDir,
-            // Actual's API logs internal debug output by default; set DEBUG=1 to see it.
-            verbose: Boolean(process.env.DEBUG),
-        });
-    } catch (e) {
-        throw new Error(`Could not connect to the Actual server: ${e.message}`, { cause: e });
+        try {
+            await api.init({
+                serverURL: settings.serverUrl,
+                password: settings.password,
+                dataDir,
+                // Actual's API logs internal debug output by default; set DEBUG=1 to see it.
+                verbose: Boolean(process.env.DEBUG),
+            });
+        } catch (e) {
+            throw new ActualError(`Could not connect to the Actual server: ${e.message}`, { cause: e });
+        }
     }
 
-    let id = config.get("budget_id");
-    if (!id) {
-        id = await pickBudget(actual, config);
-        config.set("budget_id", id);
-    }
+    return {
+        /** Budgets on the server, as {name, value: sync id}. */
+        listBudgets(userId, settings) {
+            return exclusive(async () => {
+                await connect(userId, settings);
+                try {
+                    return budgetChoices(await api.getBudgets());
+                } finally {
+                    await api.shutdown().catch(() => {});
+                }
+            });
+        },
 
-    try {
-        await actual.downloadBudget(
-            id,
-            appConfig.ACTUAL_SERVER_ENCRYPTION_PASSWORD ? { password: appConfig.ACTUAL_SERVER_ENCRYPTION_PASSWORD } : undefined
-        );
-    } catch (e) {
-        throw new Error(`Actual Budget error: ${e.message}`, { cause: e });
-    }
-
-    return actual;
-}
-
-export function listAccounts(actualInstance) {
-    return actualInstance.getAccounts();
+        /**
+         * Open the user's budget, run `fn(api)`, then sync changes back to the server.
+         * @template T
+         * @param {string} userId
+         * @param {{serverUrl: string, password: string, encryptionPassword?: string, budgetId: string}} settings
+         * @param {(api: typeof actual) => Promise<T>} fn
+         * @returns {Promise<T>}
+         */
+        withBudget(userId, settings, fn) {
+            return exclusive(async () => {
+                await connect(userId, settings);
+                try {
+                    try {
+                        await api.downloadBudget(
+                            settings.budgetId,
+                            settings.encryptionPassword ? { password: settings.encryptionPassword } : undefined
+                        );
+                    } catch (e) {
+                        throw new ActualError(`Could not open the Actual budget: ${e.message}`, { cause: e });
+                    }
+                    const result = await fn(api);
+                    await api.sync();
+                    return result;
+                } finally {
+                    await api.shutdown().catch(() => {});
+                }
+            });
+        },
+    };
 }
 
 /** Balance of an Actual account, in currency units (e.g. dollars). */
@@ -248,9 +261,4 @@ export async function applyPlaidChanges(actualInstance, accountId, bankName, cha
     }
 
     return { ...stats, errors };
-}
-
-export async function finalize(actualInstance) {
-    await actualInstance.sync();
-    await actualInstance.shutdown();
 }

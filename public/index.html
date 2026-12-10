@@ -1,115 +1,14 @@
 <!doctype html>
 <html lang="en">
 <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Actual Budget Plaid Link</title>
-    <link rel="stylesheet" href="public/threads.css" />
-    <style>
-        body {
-            background-color: #e2e8f0;
-            display: flex;
-            min-height: 100vh;
-            margin: 0;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-        }
-        #status { min-height: 1.5em; margin-top: 1em; text-align: center; }
-        #status.error { color: #b91c1c; }
-        #status.ok { color: #15803d; }
-    </style>
-    <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>plaid2actual</title>
 </head>
-
 <body>
-    <main class="page">
-        <div class="action-card">
-            <header class="action-card__header">
-                <h1 class="primary-heading">Actual Budget Plaid Link</h1>
-            </header>
-            <div class="action-card__content">
-                <p>Log in to each bank you want to sync with Actual Budget, once per bank.</p>
-                <p id="status" role="status"></p>
-            </div>
-            <footer class="action-card__footer" style="display: flex; justify-content: center;">
-                <button id="link-button" class="button button--is-primary" disabled>Login to Account</button>
-            </footer>
-        </div>
+    <main>
+        <h1>plaid2actual</h1>
+        <p>The web interface is on its way. The API is available under <code>/api</code>.</p>
     </main>
-
-    <script type="module">
-        const statusEl = document.getElementById("status");
-        const button = document.getElementById("link-button");
-        const setStatus = (text, kind = "") => {
-            statusEl.textContent = text;
-            statusEl.className = kind;
-        };
-
-        async function postJSON(url, body) {
-            const response = await fetch(url, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body ?? {}),
-            });
-            const json = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(json.error || `Request failed (${response.status})`);
-            return json;
-        }
-
-        let mode = "new";
-
-        async function createHandler() {
-            // Show Plaid Link in the browser's language when Plaid supports it.
-            const token = await postJSON("/create_link_token", { languages: navigator.languages || [navigator.language] });
-            mode = token.mode;
-            if (mode === "update") {
-                button.textContent = `Log in to ${token.bank} again`;
-            }
-            return Plaid.create({
-                token: token.link_token,
-                onSuccess: async (public_token, metadata) => {
-                    try {
-                        if (mode === "update") {
-                            // Update mode reuses the existing Item/access token; nothing to exchange.
-                            await postJSON("/relinked");
-                            setStatus(`Reconnected ${token.bank}. You can return to the terminal.`, "ok");
-                            return;
-                        }
-                        setStatus("Linking…");
-                        const result = await postJSON("/get_access_token", {
-                            public_token,
-                            institution_id: metadata.institution?.institution_id,
-                            account_masks: (metadata.accounts || []).map((a) => a.mask),
-                        });
-                        if (result.duplicate) {
-                            setStatus(`${result.bank} is already linked; skipped so it doesn't use another connection.`, "error");
-                        } else {
-                            setStatus(`Linked ${result.bank} (${result.accounts} account(s)). Link another bank, or return to the terminal.`, "ok");
-                        }
-                    } catch (e) {
-                        setStatus(`Linking failed: ${e.message}`, "error");
-                    }
-                    handler = await createHandler(); // link tokens are single-use
-                },
-                onExit: async (err) => {
-                    if (err) {
-                        setStatus(`Plaid Link exited: ${err.display_message || err.error_message || err.error_code}`, "error");
-                        handler.destroy();
-                        handler = await createHandler();
-                    }
-                },
-            });
-        }
-
-        let handler;
-        try {
-            handler = await createHandler();
-            button.disabled = false;
-            button.onclick = () => handler.open();
-        } catch (e) {
-            setStatus(`Could not start Plaid Link: ${e.message}`, "error");
-        }
-    </script>
 </body>
 </html>
