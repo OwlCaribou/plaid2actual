@@ -4,16 +4,22 @@ Guidance for AI coding agents working in this repository.
 
 ## Project overview
 
-plaid2actual imports bank transactions from Plaid into Actual Budget. It targets Plaid's Trial plan (10 production Items), but works with any plan.
+plaid2actual imports bank transactions from Plaid into Actual Budget. It targets Plaid's Trial plan (10 production Items), but works with any plan. It is a web app (one password-protected account) that also runs scheduled imports.
 
-- `index.js`: entry point and CLI flag parsing (meow)
-- `cli.js`: commands (`setup`, `import`, `check`, `relink`, `unlink`, `ls`, `config`) and the Plaid Link web server
-- `plaid.js`: Plaid client and the `/transactions/sync` loop
-- `actual.js`: Actual Budget API access and Plaid → Actual transaction mapping/reconciliation
-- `config.js`: environment parsing (`parseAppConfig`) and the persisted per-user store (`getConf`)
-- `public/index.html`: Plaid Link page
-- `test/`: `node:test` suite
-- `Dockerfile` / `docker-entrypoint.sh` / `docker-compose.yml`: container image and example deployment
+- `index.js`: entry point. Wires everything together, serves on port 3000 and starts the scheduler.
+- `server.js`: Fastify app (`buildApp`): the JSON API under `/api`, sessions and the static UI in `public/`.
+- `auth.js`: signed-cookie sessions and login throttling.
+- `service.js`: everything a signed-in user can do (settings, link/relink/unlink, mappings, import, balance check). Reads and writes the db.
+- `scheduler.js`: runs each user's import every `sync.intervalMinutes`.
+- `db.js`: the database: one JSON file (`/config/db.json`), serialized atomic writes.
+- `secrets.js`: AES-GCM encryption of stored secrets and password hashing, keyed by `SECRET_KEY`.
+- `plaid.js`: Plaid client per user and the `/transactions/sync` loop.
+- `actual.js`: the Actual runner (global queue) and Plaid → Actual transaction mapping/reconciliation.
+- `helpers.js`: pure helpers.
+- `config.js`: `SECRET_KEY`, config dir, port.
+- `public/`: the web UI.
+- `test/`: `node:test` suite.
+- `Dockerfile` / `docker-compose.yml`: container image and example deployment.
 
 ## Checklist for every change
 
@@ -23,21 +29,28 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 - Add or update tests in `test/` for any behavior change or bug fix.
 - Prefer table-driven loops over near-identical tests when cases differ only in inputs and expected output (see `test/config.test.js`).
 - `test/actual.test.js` runs against a real, throwaway local Actual budget. Use it for anything that touches reconciliation instead of mocking the Actual API.
-- Tests must never hit the network or the user's real config: inject a fake Plaid client (see `test/plaid.test.js`), and run the CLI with an isolated `HOME`/cwd (see `test/cli.test.js`).
+- API tests use `fastify.inject` with a fake Plaid client and a real local Actual budget behind a fake runner (see `test/server.test.js`). Tests must never hit the network or real config.
 
 ### Plaid usage
 
-- Every new access token permanently counts against the Trial plan's Item limit, and `/item/remove` does not give it back. Never add flows that create Items when an existing one could be reused. Re-authentication goes through Link update mode (`relink`).
-- Usage is tracked in each store's `itemsCreated` list (counted across all users' production stores, see `createdItemIds`) and compared to `PLAID_ITEM_LIMIT` (`-1` = unlimited). Never remove ids from `itemsCreated`, including on unlink.
-- `unlink` must keep its confirmation that unlinking doesn't free up a connection.
+- Every new access token permanently counts against the Trial plan's Item limit, and `/item/remove` does not give it back. Never add flows that create Items when an existing one could be reused. Re-authentication goes through Link update mode.
+- Usage is tracked per user and environment in `itemsCreated` (recorded the moment a public token is exchanged) and compared to the user's connection limit (`-1` = unlimited). Never remove ids from `itemsCreated`, including on unlink.
+- Unlinking must keep requiring `confirmNoRefund: true` (server-side), because it doesn't free up a connection.
 - Don't call per-request billed endpoints (`/accounts/balance/get`, `/transactions/refresh`) implicitly.
 - Never log access tokens, secrets or full Plaid error objects (their request config includes the secret). Use `describeError`.
+
+### Security
+
+- All Actual API use goes through the runner in `actual.js` (`withBudget` / `listBudgets`). `@actual-app/api` is a process-wide singleton, so never call it directly from request handlers.
+- Secrets (Plaid secret, bank access tokens, Actual passwords) are stored only via `cipher.encrypt` and are write-only in the API: return `hasX: true`, never the value.
+- Every API route except session/setup/login/logout must require a session (the `sessions` test lists them; add new routes there).
+- There is one account with a password and no username, and no password reset. Don't add flows that replace the password without the current one.
 
 ### README
 
 Update `README.md` when a change affects users, in particular:
 
-- New, renamed, or removed commands, flags or environment variables → update the **Parameters** table.
+- New, renamed, or removed environment variables → update the **Parameters** table.
 - Changes to installation or run instructions → update **Installation**.
 - New known caveats → update **Limitations**.
 
@@ -47,11 +60,10 @@ Keep these in sync with any parameter changes:
 
 - `docker-compose.yml` (documents required and optional env vars)
 - The **Parameters** table in `README.md` (the only other place variables are documented)
-- `docker-entrypoint.sh`: with no arguments, it runs `import` every `SYNC_INTERVAL` minutes, and stops on exit code 2.
-- Configuration problems that retrying can't fix must throw `ConfigError` (exit code 2), so the Docker loop stops instead of retrying.
+- Startup configuration problems (`SECRET_KEY`, config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app.
 - New files needed at runtime must be added to the `Dockerfile` `COPY` and the `.dockerignore` allowlist.
 
-plaid2actual only supports running in Docker. `PLAID2ACTUAL_CONFIG_DIR` is set to `/config` by the `Dockerfile`, and the app refuses to start without it. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`. Tests set it to a temp dir. Don't add ways to run the script outside the container (env files, browser auto-open, configurable ports).
+plaid2actual only supports running in Docker. `PLAID2ACTUAL_CONFIG_DIR` is set to `/config` by the `Dockerfile`, and the app refuses to start without it. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`. Tests set it to a temp dir. Don't add ways to run the app outside the container (env files, configurable ports). Keep environment variables to a minimum; settings belong in the app.
 
 There is no migration path from the original actualplaid (old config files, `development` environment, old variable names). Don't add compatibility code for it.
 
@@ -63,5 +75,5 @@ There is no migration path from the original actualplaid (old config files, `dev
 
 Release notes list one line per commit on `master` (or the PR title for merged PRs), so:
 
-- Write commit subjects and PR titles as user-facing changes, e.g. "Add relink command to re-authenticate a bank".
+- Write commit subjects and PR titles as user-facing changes, e.g. "Relink a bank without using another connection".
 - Add `[skip changelog]` to the commit message or PR title for internal-only changes (tests, CI, docs for agents).
