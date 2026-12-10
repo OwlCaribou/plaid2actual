@@ -1,0 +1,88 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { groupAccountsByItem, changesForAccount, plaidBalanceForActual, linkedItems, createdItemIds, itemUsage } from "../cli.js";
+
+const syncEntry = (itemId, plaidId, name) => ({
+    actualName: name,
+    plaidItemId: itemId,
+    plaidToken: `token-${itemId}`,
+    plaidBankName: `Bank ${itemId}`,
+    plaidAccount: { account_id: plaidId },
+});
+
+test("groupAccountsByItem groups Actual accounts sharing a bank login", () => {
+    const items = groupAccountsByItem({
+        act1: syncEntry("item1", "p1", "Checking"),
+        act2: syncEntry("item1", "p2", "Savings"),
+        act3: syncEntry("item2", "p3", "Card"),
+    });
+    assert.equal(items.size, 2);
+    assert.equal(items.get("item1").token, "token-item1");
+    assert.deepEqual(items.get("item1").accounts.map((a) => a.actualId), ["act1", "act2"]);
+    assert.deepEqual(items.get("item2").accounts.map((a) => a.actualName), ["Card"]);
+});
+
+test("changesForAccount keeps only that account's changes", () => {
+    const updates = {
+        added: [{ transaction_id: "a1", account_id: "p1" }, { transaction_id: "a2", account_id: "p2" }],
+        modified: [{ transaction_id: "m1", account_id: "p2" }],
+        removed: [{ transaction_id: "r1", account_id: "p1" }],
+    };
+    assert.deepEqual(changesForAccount(updates, "p1"), {
+        added: [{ transaction_id: "a1", account_id: "p1" }],
+        modified: [],
+        removed: [{ transaction_id: "r1", account_id: "p1" }],
+    });
+});
+
+for (const [type, current, expected] of [
+    ["depository", 1234.56, 1234.56],
+    ["credit", 500, -500],
+    ["loan", 10000, -10000],
+    ["depository", null, null],
+]) {
+    test(`plaidBalanceForActual: ${type} ${current} → ${expected}`, () => {
+        assert.equal(plaidBalanceForActual({ type, balances: { current } }), expected);
+    });
+}
+
+test("plaidBalanceForActual handles a missing account", () => {
+    assert.equal(plaidBalanceForActual(undefined), null);
+});
+
+test("linkedItems lists each bank login once with its accounts", () => {
+    const acct = (itemId, name, mask) => ({ plaidItemId: itemId, plaidToken: `t-${itemId}`, plaidBankName: `Bank ${itemId}`, account: { name, mask } });
+    const items = linkedItems({ x: acct("i1", "Checking", "1111"), y: acct("i1", "Savings", "2222"), z: acct("i2", "Card", "3333") });
+    assert.equal(items.size, 2);
+    assert.deepEqual(items.get("i1"), { token: "t-i1", bank: "Bank i1", names: ["Checking (1111)", "Savings (2222)"] });
+    assert.equal(linkedItems(undefined).size, 0);
+});
+
+test("createdItemIds counts every Item ever created, across users, including unlinked ones", () => {
+    const linked = (itemId) => ({ plaidItemId: itemId });
+    const ids = createdItemIds([
+        // user A: two linked Items, one of which was also recorded; one unlinked Item only in itemsCreated
+        { itemsCreated: ["i1", "i3"], plaidAccounts: { a: linked("i1"), b: linked("i1"), c: linked("i2") } },
+        // user B: an Item linked before tracking existed
+        { plaidAccounts: { d: linked("i4") } },
+        // unreadable / empty store
+        {},
+    ]);
+    assert.deepEqual([...ids].sort(), ["i1", "i2", "i3", "i4"]);
+});
+
+for (const [used, limit, expected] of [
+    [0, 10, { remaining: 10, level: "ok" }],
+    [7, 10, { remaining: 3, level: "ok" }],
+    [8, 10, { remaining: 2, level: "low" }],
+    [9, 10, { remaining: 1, level: "low" }],
+    [10, 10, { remaining: 0, level: "full" }],
+    [12, 10, { remaining: 0, level: "full" }],
+    [0, 1, { remaining: 1, level: "ok" }],
+    [1, 1, { remaining: 0, level: "full" }],
+    [500, -1, { remaining: Infinity, level: "ok" }],
+]) {
+    test(`itemUsage: ${used} used of ${limit} → ${expected.level}`, () => {
+        assert.deepEqual(itemUsage(used, limit), { used, limit, ...expected });
+    });
+}
