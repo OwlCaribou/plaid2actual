@@ -3,11 +3,11 @@ name: Sandbox Integration Tests
 # End-to-end tests against Plaid's Sandbox and a real, throwaway Actual server.
 #
 # The Plaid Sandbox keys are the PLAID_CLIENT_ID and PLAID_CLIENT_SECRET secrets of the "sandbox" environment
-# (Settings → Environments), which should be restricted to the master branch. This workflow deliberately never runs on pull_request or
+# (Settings → Environments), which should be restricted to the main branch. This workflow deliberately never runs on pull_request or
 # pull_request_target, so code from pull requests (including forks) can never run with the secrets.
 on:
   push:
-    branches: [master]
+    branches: [main]
   schedule:
     # Daily, to catch changes on Plaid's or Actual's side.
     - cron: "23 7 * * *"

@@ -27,7 +27,7 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 
 ## Installation
 
-1. Download the [docker-compose.yml](https://github.com/OwlCaribou/plaid2actual/blob/master/docker-compose.yml) file. There's nothing to fill in.
+1. Download the [docker-compose.yml](https://github.com/OwlCaribou/plaid2actual/blob/main/docker-compose.yml) file. There's nothing to fill in.
 2. Start it: `docker compose up -d`
 3. Open http://localhost:3000 and **create your password**. There is only one account, and **there is no password reset**: the password is the only key to your saved credentials, so store it somewhere safe.
 4. In the app:
