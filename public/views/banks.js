@@ -3,7 +3,7 @@ import { h } from "../lib/dom.js";
 import { api } from "../lib/api.js";
 import { pageHeader, section, card, chip, callout, emptyState, button, busy, toast, confirmDialog, link } from "../lib/ui.js";
 import { date, mask, plural } from "../lib/format.js";
-import { openPlaidLink } from "../lib/plaid-link.js";
+import { connectBank } from "../lib/plaid-link.js";
 
 /** Connections used vs. the plan's limit. */
 export function usageMeter(usage) {
@@ -49,18 +49,9 @@ export async function render(ctx) {
         }
         await busy(linkBtn, "Opening Plaid…", async () => {
             try {
-                const result = await openPlaidLink({ mode: "new" });
-                if (!result) return;
-                const { publicToken, metadata } = result;
-                const res = await api("POST", "/api/plaid/exchange", {
-                    publicToken,
-                    institutionId: metadata.institution?.institution_id ?? null,
-                    institutionName: metadata.institution?.name ?? null,
-                    accountMasks: (metadata.accounts ?? []).map((a) => a.mask ?? null),
-                });
-                if (res.duplicate) toast(`${res.bank} is already linked, so it was skipped. No connection was used.`, "info");
-                else if (res.warning) toast(res.warning, "danger");
-                else toast(`Linked ${res.bank} (${plural(res.accounts, "account")}).`);
+                const outcome = await connectBank({ mode: "new" });
+                if (!outcome) return;
+                toast(outcome.message, outcome.kind);
                 ctx.rerender();
             } catch (e) {
                 toast(e.message, "danger");
@@ -88,14 +79,14 @@ function renderBank(bank, env, ctx) {
     relinkBtn.addEventListener("click", () =>
         busy(relinkBtn, "Opening Plaid…", async () => {
             try {
-                const result = await openPlaidLink({ mode: "update", itemId: bank.itemId });
-                if (!result) return;
-                await api("POST", `/api/banks/${encodeURIComponent(bank.itemId)}/relinked`, {});
-                toast(`${bank.bank} is connected again.`);
-                ctx.rerender();
+                const outcome = await connectBank({ mode: "update", itemId: bank.itemId });
+                if (!outcome) return;
+                toast(outcome.message, outcome.kind);
             } catch (e) {
                 toast(e.message, "danger");
             }
+            // Re-render either way: a failed relink may still have updated the bank's status.
+            ctx.rerender();
         }));
 
     const refreshBtn = button("Refresh accounts", null);

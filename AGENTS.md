@@ -17,7 +17,7 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 - `actual.js`: the Actual runner (global queue) and Plaid → Actual transaction mapping/reconciliation.
 - `helpers.js`: pure helpers.
 - `config.js`: `SECRET_KEY`, config dir, port.
-- `public/`: the web UI.
+- `public/`: the web UI. No build step: `index.html`, `app.js` (session check, sidebar, hash router), `lib/` (DOM helper, API client, formatting, shared UI, Plaid Link) and one module per page in `views/`.
 - `test/`: `node:test` suite.
 - `Dockerfile` / `docker-compose.yml`: container image and example deployment.
 
@@ -45,6 +45,13 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 - Secrets (Plaid secret, bank access tokens, Actual passwords) are stored only via `cipher.encrypt` and are write-only in the API: return `hasX: true`, never the value.
 - Every API route except session/setup/login/logout must require a session (the `sessions` test lists them; add new routes there).
 - There is one account with a password and no username, and no password reset. Don't add flows that replace the password without the current one.
+
+### UI
+
+- Build DOM with `h()` from `public/lib/dom.js`; never `innerHTML`, since bank names, account names and errors come from Plaid/Actual (`test/ui.test.js` enforces this).
+- No inline scripts: the CSP allows only same-origin scripts and Plaid Link's CDN.
+- Every color comes from the tokens at the top of `public/styles.css`, with light and dark values.
+- Plaid Link flows go through `connectBank` in `public/lib/plaid-link.js`, which also finishes OAuth redirects.
 
 ### README
 

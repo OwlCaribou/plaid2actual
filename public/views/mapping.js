@@ -37,7 +37,7 @@ export async function render(ctx) {
     const rows = actualAccounts.map((acct) => {
         const select = h("select", { "aria-label": `Bank account for ${acct.name}` },
             h("option", { value: "" }, "Not imported"),
-            banks.banks.map((b) => b.accounts.length && h("optgroup", { label: b.bank },
+            banks.banks.map((b) => b.accounts.length > 0 && h("optgroup", { label: b.bank },
                 b.accounts.map((a) => h("option", { value: a.id, selected: mappings[acct.id] === a.id }, `${a.name} ${mask(a.mask)}`)))));
         selects.set(acct.id, select);
         select.addEventListener("change", markDuplicates);
@@ -74,7 +74,8 @@ export async function render(ctx) {
     form.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!markDuplicates()) return;
-        const body = Object.fromEntries([...selects].map(([id, s]) => [id, s.value || null]));
+        // Keep mappings for Actual accounts that aren't listed (e.g. closed ones); saving replaces all mappings.
+        const body = { ...mappings, ...Object.fromEntries([...selects].map(([id, s]) => [id, s.value || null])) };
         await busy(save, "Saving…", async () => {
             try {
                 await api("PUT", "/api/mappings", body);

@@ -5,14 +5,14 @@ import { callout, errorSlot, field, busy } from "../lib/ui.js";
 
 const MIN_PASSWORD = 10;
 
-export function renderLogin({ setupRequired, onDone }) {
+export function renderLogin({ setupRequired, onDone, onAccountExists }) {
     const error = errorSlot();
     const password = h("input", { type: "password", autocomplete: setupRequired ? "new-password" : "current-password", required: true, minlength: setupRequired ? MIN_PASSWORD : null });
     const confirm = setupRequired && h("input", { type: "password", autocomplete: "new-password", required: true });
     const submit = h("button", { class: "btn btn--primary", type: "submit" }, setupRequired ? "Create password" : "Log in");
 
     const form = h("form", { class: "form", novalidate: true },
-        field({ id: "password", label: setupRequired ? "Password" : "Password", hint: setupRequired ? `At least ${MIN_PASSWORD} characters.` : null, control: password }),
+        field({ id: "password", label: "Password", hint: setupRequired ? `At least ${MIN_PASSWORD} characters.` : null, control: password }),
         confirm && field({ id: "password-confirm", label: "Confirm password", control: confirm }),
         error.el,
         h("div", { class: "form__actions" }, submit));
@@ -31,6 +31,8 @@ export function renderLogin({ setupRequired, onDone }) {
                 api("POST", setupRequired ? "/api/setup" : "/api/login", { password: password.value }));
             onDone();
         } catch (err) {
+            // The password was created meanwhile (e.g. in another tab): switch to logging in.
+            if (setupRequired && err.status === 409) return onAccountExists();
             error.show(err.message);
             password.select();
         }

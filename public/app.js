@@ -3,6 +3,7 @@ import { h, mount } from "./lib/dom.js";
 import { api, setUnauthorizedHandler } from "./lib/api.js";
 import { loading, loadError, toast } from "./lib/ui.js";
 import { renderLogin } from "./views/login.js";
+import { resumeOAuthRedirect } from "./lib/plaid-link.js";
 
 /** Pages, in sidebar order. `group` starts a labelled group in the sidebar. */
 const PAGES = [
@@ -84,20 +85,29 @@ function buildShell() {
             h("div", { class: "sidebar__env" }, h("span", { class: "muted" }, "Plaid"), envBadge),
             h("button", { class: "btn btn--ghost", type: "button", onClick: logout }, "Log out")));
 
-    mount(root, h("a", { href: "#main", class: "skip-link" }, "Skip to content"), h("div", { class: "layout" }, sidebar, main));
+    // The skip link moves focus itself: changing the hash would navigate.
+    const skip = h("a", { href: "#main", class: "skip-link" }, "Skip to content");
+    skip.addEventListener("click", (e) => {
+        e.preventDefault();
+        main.focus();
+    });
+    mount(root, skip, h("div", { class: "layout" }, sidebar, main));
     shell = { main, nav, envBadge, banksDot };
 }
 
 async function route() {
-    if (!shell) return;
+    const current = shell;
+    if (!current) return;
     const page = currentPage();
     const token = ++renderToken;
-    for (const a of shell.nav.querySelectorAll("a[data-page]")) {
+    // Stop if another page started rendering, or the shell was replaced (logout, expired session).
+    const stale = () => token !== renderToken || shell !== current;
+    for (const a of current.nav.querySelectorAll("a[data-page]")) {
         if (a.dataset.page === page.id) a.setAttribute("aria-current", "page");
         else a.removeAttribute("aria-current");
     }
     document.title = `${page.label} · plaid2actual`;
-    mount(shell.main, loading());
+    mount(current.main, loading());
 
     const ctx = {
         navigate,
@@ -105,15 +115,15 @@ async function route() {
         /** Re-render the current page (after a change). */
         rerender: () => route(),
         /** Still the page being shown? Long requests check this before updating the DOM. */
-        isCurrent: () => token === renderToken,
+        isCurrent: () => !stale(),
     };
     try {
         const view = await (await page.load()).render(ctx);
-        if (token !== renderToken) return;
-        mount(shell.main, view);
+        if (stale()) return;
+        mount(current.main, view);
     } catch (e) {
-        if (token !== renderToken) return;
-        mount(shell.main, loadError(e.message, () => route()));
+        if (stale()) return;
+        mount(current.main, loadError(e.message, () => route()));
     }
     refreshShell();
 }
@@ -122,12 +132,22 @@ async function showLogin(setupRequired) {
     shell = null;
     document.body.classList.remove("nav-open");
     document.title = setupRequired ? "Create your password · plaid2actual" : "Log in · plaid2actual";
-    mount(root, renderLogin({ setupRequired, onDone: showApp }));
+    mount(root, renderLogin({ setupRequired, onDone: showApp, onAccountExists: () => showLogin(false) }));
 }
 
-function showApp() {
+async function showApp() {
     buildShell();
     route();
+    // Back from a bank's OAuth login: finish linking it.
+    try {
+        const outcome = await resumeOAuthRedirect();
+        if (outcome) {
+            toast(outcome.message, outcome.kind);
+            navigate("banks");
+        }
+    } catch (e) {
+        toast(e.message, "danger");
+    }
 }
 
 async function start() {

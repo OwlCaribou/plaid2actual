@@ -47,6 +47,10 @@ export async function render(ctx) {
         error.clear();
         const chosen = env.querySelector("input:checked")?.value;
         if (!chosen) return error.show("Choose Production or Sandbox.");
+        if (s.env && chosen !== s.env && !secret.value) {
+            secret.focus();
+            return error.show(`Enter your ${chosen === "production" ? "Production" : "Sandbox"} secret: each environment has its own.`);
+        }
         await busy(save, "Saving…", async () => {
             try {
                 await api("PUT", "/api/settings/plaid", {

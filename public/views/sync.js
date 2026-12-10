@@ -19,13 +19,13 @@ export async function render(ctx) {
 
     return h("div", { style: "display:grid;gap:var(--s6)" },
         pageHeader("Sync & history", "plaid2actual imports new transactions on a schedule. You can also import right away."),
-        section("Schedule", "Plaid checks your banks for new transactions one to four times a day, so importing more often than every few hours rarely finds more.", card(scheduleForm(settings, status))),
+        section("Schedule", "Plaid checks your banks for new transactions one to four times a day, so importing more often than every few hours rarely finds more.", card(scheduleForm(ctx, settings, status))),
         section("Import now", null, card(importForm(ctx, ready))),
         section("Recent imports", "The last 20 imports, newest first.", runsTable(runs)),
         section("Balance check", "Compares each account's balance in Actual with what your bank reports through Plaid. Plaid's balances can be a few hours old.", card(balanceCheck(ready))));
 }
 
-function scheduleForm(settings, status) {
+function scheduleForm(ctx, settings, status) {
     const error = errorSlot();
     const custom = !PRESETS.includes(settings.intervalMinutes);
     const select = h("select", {},
@@ -52,6 +52,7 @@ function scheduleForm(settings, status) {
             try {
                 const res = await api("PUT", "/api/settings/sync", { intervalMinutes: Number(minutes.value) });
                 toast(`Importing every ${duration(res.intervalMinutes)}.`);
+                ctx.rerender();
             } catch (err) {
                 error.show(err.message);
             }
