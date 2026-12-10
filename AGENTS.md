@@ -81,6 +81,7 @@ There is no migration path from the original actualplaid (old config files, `dev
 
 - `.github/workflows/tests.yml`: runs `npm test` on pushes and PRs that change critical files. Can also be run manually.
 - `.github/workflows/build.yml`: run manually, with a `branch` input (default `master`). Runs the tests on that branch, then builds and pushes it as `owlcaribou/plaid2actual:dev` (amd64 + arm64).
+- `.github/workflows/integration.yml`: end-to-end tests (`npm run test:integration`, `test/integration/`) against Plaid's Sandbox and a throwaway Actual server started in the job. Runs on pushes to `master`, daily and manually; never on pull requests. Plaid keys are secrets of the `plaid-sandbox` environment, which is restricted to `master`. Never print secrets, access tokens or raw Plaid errors in these tests (use `describeError`), and never add `pull_request_target` or a pull_request trigger to this workflow.
 - `.github/workflows/promote-latest.yml`: promotes `dev` to `latest` and cuts a GitHub release, with notes built by `.github/scripts/release-notes.sh`.
 
 Release notes list one line per commit on `master` (or the PR title for merged PRs), so:
