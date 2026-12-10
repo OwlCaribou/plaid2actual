@@ -3,10 +3,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
-import opn from "better-opn";
 import inquirer from "inquirer";
 import terminalLink from "terminal-link";
-import { getAppConfigFromEnv, getConf, ConfigError, IN_DOCKER } from "./config.js";
+import { getAppConfigFromEnv, getConf, ConfigError, LINK_PORT, LINK_BIND_ADDRESS } from "./config.js";
 import { getPlaidClient, syncItemTransactions, describeError, plaidErrorCode } from "./plaid.js";
 import { initialize, applyPlaidChanges, listAccounts, finalize, getBalance } from "./actual.js";
 
@@ -17,6 +16,12 @@ const PLAID_LINK_LANGUAGES = new Set(["da", "nl", "en", "et", "fr", "de", "ht", 
 
 /** Days of history to request when a bank is first linked: Plaid's maximum. `import --since` trims it. */
 const DAYS_REQUESTED = 730;
+
+/** How to run a command, as shown in messages. `setup`/`relink` need the Link page's port published. */
+export function dockerCommand(command) {
+    const ports = command === "setup" || command === "relink" ? " --service-ports" : "";
+    return `docker compose run --rm${ports} plaid2actual ${command}`;
+}
 
 /** Plaid error codes that mean the user must log in to the bank again (fixed with `relink`). */
 const RELINK_ERROR_CODES = new Set(["ITEM_LOGIN_REQUIRED", "PENDING_EXPIRATION", "PENDING_DISCONNECT"]);
@@ -82,18 +87,12 @@ export function linkLanguage(browserLanguages) {
 /**
  * Every production Item this app has ever created, across all stores (one per `--user`).
  * Plaid counts every access token ever created against the plan's Item limit, and /item/remove
- * doesn't give it back, so this never shrinks when a bank is unlinked.
- * @param {Array<{itemsCreated?: string[], plaidAccounts?: Record<string, {plaidItemId: string}>}>} stores
+ * doesn't give it back, so `itemsCreated` is recorded at link time and never shrinks.
+ * @param {Array<{itemsCreated?: string[]}>} stores
  * @returns {Set<string>}
  */
 export function createdItemIds(stores) {
-    const ids = new Set();
-    for (const store of stores) {
-        for (const id of store?.itemsCreated || []) ids.add(id);
-        // Items linked before tracking existed.
-        for (const a of Object.values(store?.plaidAccounts || {})) ids.add(a.plaidItemId);
-    }
-    return ids;
+    return new Set(stores.flatMap((store) => store?.itemsCreated || []));
 }
 
 /**
@@ -178,7 +177,7 @@ function printSyncedAccounts() {
     printItemUsage();
     const actualData = config.get("actualSync");
     if (!actualData || !Object.keys(actualData).length) {
-        console.log("No syncing data found. Run `actualplaid setup` first.");
+        console.log(`No syncing data found. Run \`${dockerCommand("setup")}\` first.`);
         return;
     }
 
@@ -270,7 +269,7 @@ function buildServer({ updateItem } = {}) {
         );
         if (institution_id && alreadyLinked.length) {
             const bank = alreadyLinked[0].plaidBankName;
-            console.log(`\nSkipped ${bank}: those accounts are already linked. Use \`actualplaid relink\` if the bank needs you to log in again.`);
+            console.log(`\nSkipped ${bank}: those accounts are already linked. Use \`${dockerCommand("relink")}\` if the bank needs you to log in again.`);
             return { ok: false, duplicate: true, bank };
         }
 
@@ -316,24 +315,18 @@ function buildServer({ updateItem } = {}) {
 
 /** Serve the Plaid Link page until the user says they're done. */
 async function runLinkServer(opts) {
-    const appConfig = getAppConfigFromEnv();
     const server = buildServer(opts);
     try {
-        await server.listen({ port: appConfig.APP_PORT, host: appConfig.APP_BIND_ADDRESS });
+        await server.listen({ port: LINK_PORT, host: LINK_BIND_ADDRESS });
     } catch (e) {
-        throw new Error(`Could not start the linking web server on ${appConfig.APP_BIND_ADDRESS}:${appConfig.APP_PORT}: ${e.message}`);
+        throw new Error(`Could not start the linking web server on port ${LINK_PORT}: ${e.message}`);
     }
 
-    const url = `http://localhost:${appConfig.APP_PORT}`;
-    if (IN_DOCKER) {
-        console.log(
-            `Open ${url} in a browser to link with Plaid (or the host port / HTTPS address you've published it at).\n` +
-            "NOTE: Return to this terminal when you're done."
-        );
-    } else {
-        console.log(`Opening ${url} to link with Plaid (if you reach this machine at another address, use that instead)...\nNOTE: Return to this terminal when you're done.`);
-        opn(url);
-    }
+    console.log(
+        `Open http://localhost:${LINK_PORT} in a browser to link with Plaid (or the host port / HTTPS address you've published it at).\n` +
+        "Did you start this with --service-ports? Without it the page isn't reachable.\n" +
+        "NOTE: Return to this terminal when you're done."
+    );
 
     try {
         let done = false;
@@ -449,7 +442,7 @@ async function setup() {
 
     await actual.shutdown();
     printSyncedAccounts();
-    console.log("Setup completed successfully. Run `actualplaid import` to sync transactions into Actual.");
+    console.log(`Setup completed successfully. The container imports transactions every SYNC_INTERVAL minutes; to import now, run \`${dockerCommand("import")}\`.`);
 }
 
 /**
@@ -461,14 +454,14 @@ async function importTransactions(flags) {
     }
     const syncingData = config.get("actualSync") || {};
     if (!Object.keys(syncingData).length) {
-        throw new ConfigError("No syncing data found. Run `actualplaid setup` first.");
+        throw new ConfigError(`No syncing data found. Run \`${dockerCommand("setup")}\` first.`);
     }
 
     let selected = [...groupAccountsByItem(syncingData).entries()];
     if (flags.account) {
         selected = selected.filter(([, item]) => item.accounts.some((a) => a.actualName === flags.account));
         if (!selected.length) {
-            throw new ConfigError(`No synced Actual account named "${flags.account}". Run \`actualplaid ls\` to see them.`);
+            throw new ConfigError(`No synced Actual account named "${flags.account}". Run \`${dockerCommand("ls")}\` to see them.`);
         }
         // Advancing an Item's cursor consumes updates for all its accounts, so they're imported together.
         const siblings = selected.flatMap(([, item]) => item.accounts.map((a) => a.actualName)).filter((n) => n !== flags.account);
@@ -490,7 +483,7 @@ async function importTransactions(flags) {
             failures++;
             console.error(`✗ ${item.bank}: ${describeError(e)}`);
             if (RELINK_ERROR_CODES.has(plaidErrorCode(e))) {
-                console.error(`  ${item.bank} needs you to log in again. Run \`actualplaid relink\` (this reuses the existing connection).`);
+                console.error(`  ${item.bank} needs you to log in again. Run \`${dockerCommand("relink")}\` (this reuses the existing connection).`);
             }
             continue;
         }
@@ -531,7 +524,7 @@ async function importTransactions(flags) {
 async function check() {
     const syncingData = config.get("actualSync") || {};
     if (!Object.keys(syncingData).length) {
-        console.log("No syncing data found. Run `actualplaid setup` first.");
+        console.log(`No syncing data found. Run \`${dockerCommand("setup")}\` first.`);
         return;
     }
 
@@ -574,7 +567,7 @@ async function relink() {
     requireInteractive("relink");
     const items = linkedItems(config.get("plaidAccounts"));
     if (!items.size) {
-        console.log("No linked banks. Run `actualplaid setup` to link one.");
+        console.log(`No linked banks. Run \`${dockerCommand("setup")}\` to link one.`);
         return;
     }
 
@@ -604,7 +597,7 @@ async function unlink() {
         "subscription for it.\n\n" +
         "⚠ It does NOT free up a connection: the bank keeps counting against your plan's limit, and linking it again later " +
         "uses another one. Only unlink a bank you will never use with plaid2actual again.\n" +
-        "If the bank just needs you to log in again, use `actualplaid relink` instead.\n"
+        `If the bank just needs you to log in again, use \`${dockerCommand("relink")}\` instead.\n`
     );
     const { understood } = await inquirer.prompt({
         type: "confirm",
@@ -628,8 +621,6 @@ async function unlink() {
     const plaid = getPlaidClient();
     for (const itemId of itemIds) {
         const item = items.get(itemId);
-        // Keep counting it: a removed Item still counts against the plan's limit.
-        config.set("itemsCreated", [...new Set([...(config.get("itemsCreated") || []), itemId])]);
         try {
             await plaid.item.remove({ access_token: item.token });
         } catch (e) {
@@ -653,7 +644,7 @@ async function unlink() {
  */
 export default async function run(command, flags) {
     if (!command) {
-        console.log('Try "actualplaid --help"');
+        console.log(`Try "${dockerCommand("--help")}"`);
         return;
     }
 
@@ -667,7 +658,7 @@ export default async function run(command, flags) {
         unlink,
     };
     if (!commands[command]) {
-        throw new ConfigError(`Unknown command "${command}". Try "actualplaid --help".`);
+        throw new ConfigError(`Unknown command "${command}". Try "${dockerCommand("--help")}".`);
     }
 
     config = getConf(flags.user || "default");

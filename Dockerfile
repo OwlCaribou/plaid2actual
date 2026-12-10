@@ -9,8 +9,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 FROM node:22.24.0-alpine3.25
 
 ENV NODE_ENV=production \
-    PLAID2ACTUAL_DOCKER=true \
-    APP_BIND_ADDRESS=0.0.0.0
+    PLAID2ACTUAL_CONFIG_DIR=/config
 
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules

@@ -46,12 +46,14 @@ Update `README.md` when a change affects users, in particular:
 Keep these in sync with any parameter changes:
 
 - `docker-compose.yml` (documents required and optional env vars)
-- The **Parameters** table in `README.md` (the only other place variables are documented; there is no `.env.sample`)
+- The **Parameters** table in `README.md` (the only other place variables are documented)
 - `docker-entrypoint.sh`: with no arguments, it runs `import` every `SYNC_INTERVAL` minutes, and stops on exit code 2.
 - Configuration problems that retrying can't fix must throw `ConfigError` (exit code 2), so the Docker loop stops instead of retrying.
 - New files needed at runtime must be added to the `Dockerfile` `COPY` and the `.dockerignore` allowlist.
 
-`PLAID2ACTUAL_DOCKER` is set by the `Dockerfile` so state is stored in `/config`. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`.
+plaid2actual only supports running in Docker. `PLAID2ACTUAL_CONFIG_DIR` is set to `/config` by the `Dockerfile`, and the app refuses to start without it. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`. Tests set it to a temp dir. Don't add ways to run the script outside the container (env files, browser auto-open, configurable ports).
+
+There is no migration path from the original actualplaid (old config files, `development` environment, old variable names). Don't add compatibility code for it.
 
 ## CI / release
 

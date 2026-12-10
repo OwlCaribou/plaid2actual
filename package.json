@@ -3,9 +3,6 @@
 	"version": "0.0.6",
 	"description": "Import transactions from your bank accounts into Actual Budget via the Plaid API",
 	"main": "index.js",
-	"bin": {
-		"actualplaid": "index.js"
-	},
 	"author": "Luke Herrington <lherrington100@gmail.com>",
 	"license": "MIT",
 	"engines": {
@@ -15,10 +12,7 @@
 	"dependencies": {
 		"@actual-app/api": "^26.12.0",
 		"@fastify/static": "^11.0.0",
-		"better-opn": "^3.0.2",
 		"conf": "^16.0.0",
-		"date-fns": "^4.4.0",
-		"dotenv": "^18.0.10",
 		"fastify": "^5.12.8",
 		"inquirer": "^15.0.0",
 		"meow": "^14.1.0",

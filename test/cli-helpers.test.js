@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupAccountsByItem, changesForAccount, plaidBalanceForActual, linkedItems, createdItemIds, itemUsage, linkLanguage } from "../cli.js";
+import { groupAccountsByItem, changesForAccount, plaidBalanceForActual, linkedItems, createdItemIds, itemUsage, linkLanguage, dockerCommand } from "../cli.js";
 
 const syncEntry = (itemId, plaidId, name) => ({
     actualName: name,
@@ -58,17 +58,13 @@ test("linkedItems lists each bank login once with its accounts", () => {
     assert.equal(linkedItems(undefined).size, 0);
 });
 
-test("createdItemIds counts every Item ever created, across users, including unlinked ones", () => {
-    const linked = (itemId) => ({ plaidItemId: itemId });
+test("createdItemIds counts every recorded Item once, across users", () => {
     const ids = createdItemIds([
-        // user A: two linked Items, one of which was also recorded; one unlinked Item only in itemsCreated
-        { itemsCreated: ["i1", "i3"], plaidAccounts: { a: linked("i1"), b: linked("i1"), c: linked("i2") } },
-        // user B: an Item linked before tracking existed
-        { plaidAccounts: { d: linked("i4") } },
-        // unreadable / empty store
-        {},
+        { itemsCreated: ["i1", "i2"] }, // user A (i2 may since have been unlinked; it still counts)
+        { itemsCreated: ["i3", "i1"] }, // user B, with a duplicate id
+        {}, // unreadable / empty store
     ]);
-    assert.deepEqual([...ids].sort(), ["i1", "i2", "i3", "i4"]);
+    assert.deepEqual([...ids].sort(), ["i1", "i2", "i3"]);
 });
 
 for (const [used, limit, expected] of [
@@ -105,3 +101,9 @@ for (const [input, expected] of [
         assert.equal(linkLanguage(input), expected);
     });
 }
+
+test("dockerCommand publishes the Link page port only for setup and relink", () => {
+    assert.equal(dockerCommand("setup"), "docker compose run --rm --service-ports plaid2actual setup");
+    assert.equal(dockerCommand("relink"), "docker compose run --rm --service-ports plaid2actual relink");
+    assert.equal(dockerCommand("ls"), "docker compose run --rm plaid2actual ls");
+});

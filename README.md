@@ -17,15 +17,13 @@ It is a revival of [youngcw/actualplaid](https://github.com/youngcw/actualplaid)
    - The first import of a newly linked bank pulls all the history Plaid has (up to 2 years). Use `--since` to import less.
    - Sync progress is only saved after Actual has synced, so a failed run is simply retried next time.
 
-With Docker, the container runs `import` every `SYNC_INTERVAL` minutes.
+The container runs `import` every `SYNC_INTERVAL` minutes.
 
 ## Prerequisites
 
 - An Actual Budget server
 - A [Plaid account](https://dashboard.plaid.com/signup) with API keys (Trial plan or higher for real banks)
-- Either of the following:
-    - Docker (including Docker Compose)
-    - Node.js 22+ and git
+- Docker (including Docker Compose)
 
 ## Installation
 
@@ -66,14 +64,6 @@ docker run -d --restart unless-stopped -v plaid2actual-config:/config \
   docker.io/owlcaribou/plaid2actual:latest
 ```
 
-### Option 3: Node.js and cron
-
-1. Clone this repo (`git clone https://github.com/OwlCaribou/plaid2actual`) and run `npm ci`.
-2. Create a `.env` file in the repo folder with the required variables from [Parameters](#parameters), one `NAME=value` per line (or set them in your shell). `PLAID_ENV` defaults to `sandbox` when running directly.
-3. Run `node index.js setup`.
-4. Run `node index.js import` whenever you want to sync, e.g. every 6 hours from crontab:
-    - `0 */6 * * * cd /path/to/plaid2actual && /usr/bin/env node index.js import`
-
 ## Commands
 
 | Command  | Description                                                                                                                                                                                                                                       |
@@ -92,7 +82,7 @@ All commands accept `--user=<name>` (`-u`) to keep separate configs, e.g. for di
 
 | Environment Variable                | Required | Description                                                                                                                                       | Default            |
 |-------------------------------------|----------|---------------------------------------------------------------------------------------------------------------------------------------------------|--------------------|
-| `PLAID_ENV`                         | Yes      | `production` for real banks (including the Trial plan) or `sandbox` for Plaid's test banks. Must match `PLAID_SECRET`. Only defaults to `sandbox` when running the script directly. | `production` in `docker-compose.yml` |
+| `PLAID_ENV`                         | Yes      | `production` for real banks (including the Trial plan) or `sandbox` for Plaid's test banks. Must match `PLAID_SECRET`. | None |
 | `PLAID_CLIENT_ID`                   | Yes      | Your Plaid client ID.                                                                                                                             | None               |
 | `PLAID_SECRET`                      | Yes      | Your Plaid secret for `PLAID_ENV`.                                                                                                                | None               |
 | `ACTUAL_SERVER_URL`                 | Yes      | URL of your Actual server, as reachable from plaid2actual.                                                                                        | None               |
@@ -101,12 +91,8 @@ All commands accept `--user=<name>` (`-u`) to keep separate configs, e.g. for di
 | `SYNC_INTERVAL`                     | No       | Docker only: minutes between imports. Plaid checks banks for new transactions 1–4 times a day.                                                     | `360`              |
 | `PLAID_ITEM_LIMIT`                  | No       | Production bank connections (Items) your Plaid plan allows, or `-1` for unlimited. Used to show usage and warn before you run out.                 | `10`               |
 | `PLAID_COUNTRY_CODES`               | No       | Comma-separated country codes of your banks.                                                                                                      | `US`               |
-| `APP_PORT`                          | No       | Running directly only: port of the Plaid Link page used by `setup` and `relink`. With Docker, change the host port in `ports:` instead. | `3000` |
-| `APP_BIND_ADDRESS`                  | No       | Running directly only: address the Plaid Link page listens on.                                                    | `127.0.0.1`        |
 | `PLAID_REDIRECT_URI`                | No       | OAuth redirect URI. Only needed for OAuth banks linked from a mobile browser; also add it under [Allowed redirect URIs](https://dashboard.plaid.com/developers/api). | None |
 | `DEBUG`                             | No       | Set to `1` to show the Actual API's internal logging.                                                                                             | None               |
-
-`PLAID_SECRET_PRODUCTION` and `PLAID_SECRET_SANDBOX` from the original actualplaid still work in place of `PLAID_SECRET`.
 
 ## Plaid plans and connections
 
@@ -132,9 +118,3 @@ Linking OAuth banks from a desktop browser on `http://localhost` works without a
 - Right after linking, Plaid may still be fetching history. If `import` says so, wait a few minutes and run it again.
 - Investment accounts aren't supported (`/transactions/sync` doesn't cover them).
 - With `restart: unless-stopped`, Docker restarts the container (with back-off) even after it stops on a configuration error, so check `docker compose logs` if nothing is being imported.
-
-## Upgrading from actualplaid
-
-Existing configs keep working when running directly: linked banks and account mappings are read from the same config file. To move them into Docker, copy the file shown by `node index.js config` into your `/config` volume. The first `import` after upgrading starts a fresh sync for each bank. Transactions that were already imported are matched by their Plaid ID and not duplicated. Use `--since` to limit how far back that first run looks.
-
-If you used `PLAID_ENV=development`, switch to `production` and link your banks again. Development Items no longer exist.

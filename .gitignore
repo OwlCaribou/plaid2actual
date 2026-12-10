@@ -5,8 +5,7 @@ node_modules/
 .env
 .env.*
 
-# plaid2actual state: Actual's local budget cache, Docker config volume
-temp_data_actual/
+# Docker config volume (docker-compose.yml mounts ./config)
 /config/
 
 # Test / coverage output

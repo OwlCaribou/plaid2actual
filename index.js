@@ -6,25 +6,28 @@ import { ConfigError } from "./config.js";
 const cli = meow(
     `
   Usage
-    $ actualplaid <command> <flags>
+    $ docker compose run --rm [--service-ports] plaid2actual <command> <flags>
+
+  With no command, the container imports transactions every SYNC_INTERVAL minutes.
 
   Commands & Options
-    setup            Link bank accounts via Plaid and map them to Actual Budget accounts
+    setup            Link bank accounts via Plaid and map them to Actual Budget accounts (needs --service-ports)
     ls               List currently syncing accounts
     import           Sync new, changed and removed transactions into Actual Budget
       --account, -a  Only import this Actual account (and others sharing its bank login), ex: --account="My Checking"
       --since, -s    Skip new transactions dated before this day, format: yyyy-MM-dd, ex: --since=2025-01-01
     check            Compare Actual Budget balances to the balances Plaid reports
-    relink           Log in to a bank again when Plaid says it's needed (reuses the existing connection)
+    relink           Log in to a bank again when Plaid says it's needed (reuses the existing connection; needs --service-ports)
     unlink           Remove a bank login from Plaid and stop syncing it
-    config           Print the location of the actualplaid config file
-    --version        Print the version of actualplaid being used
+    config           Print the location of the config file
+    --version        Print the version of plaid2actual being used
 
   Options for all commands
     --user, -u       Specify the user to load configs for
 
   Examples
-    $ actualplaid import --account="My Checking" --since="2025-01-01"
+    $ docker compose run --rm --service-ports plaid2actual setup
+    $ docker compose run --rm plaid2actual import --account="My Checking" --since="2025-01-01"
 `,
     {
         importMeta: import.meta,

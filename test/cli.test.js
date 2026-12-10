@@ -9,19 +9,20 @@ import { fileURLToPath } from "node:url";
 const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "index.js");
 
 const validEnv = {
+    PLAID_ENV: "sandbox",
     PLAID_CLIENT_ID: "client",
     PLAID_SECRET: "secret",
     ACTUAL_SERVER_URL: "http://127.0.0.1:9",
     ACTUAL_SERVER_PASSWORD: "pw",
 };
 
-/** Run the CLI in an empty temp dir (so no .env is picked up) with an isolated HOME for config files. */
-function runCli(args, env = {}) {
+/** Run the CLI like the Docker image does, with a throwaway config dir standing in for /config. */
+function runCli(args, env = {}, { configDir = true } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plaid2actual-cli-"));
     try {
         const result = spawnSync(process.execPath, [entry, ...args], {
             cwd: dir,
-            env: { PATH: process.env.PATH, HOME: dir, XDG_CONFIG_HOME: path.join(dir, ".config"), ...env },
+            env: { PATH: process.env.PATH, HOME: dir, ...(configDir ? { PLAID2ACTUAL_CONFIG_DIR: dir } : {}), ...env },
             encoding: "utf8",
             timeout: 30_000,
         });
@@ -46,9 +47,9 @@ test("no command prints a hint", () => {
 // Exit code 2 tells the Docker loop to stop instead of retrying.
 for (const [name, args, env, pattern] of [
     ["missing environment", ["import"], {}, /Missing environment variable/],
-    ["retired development environment", ["import"], { ...validEnv, PLAID_ENV: "development" }, /retired/],
+    ["unknown PLAID_ENV", ["import"], { ...validEnv, PLAID_ENV: "development" }, /PLAID_ENV must be one of/],
     ["unknown command", ["bogus"], validEnv, /Unknown command/],
-    ["import before setup", ["import"], validEnv, /Run `actualplaid setup`/],
+    ["import before setup", ["import"], validEnv, /Run `docker compose run --rm --service-ports plaid2actual setup`/],
     ["invalid --since", ["import", "--since=06/01/2025"], validEnv, /--since must be formatted yyyy-MM-dd/],
     ["interactive command without a terminal", ["setup"], validEnv, /interactive/],
 ]) {
@@ -69,4 +70,10 @@ test("ls shows connection usage in production", () => {
     assert.match(runCli(["ls"], { ...validEnv, PLAID_ENV: "production" }).out, /Plaid connections used: 0 of 10/);
     assert.match(runCli(["ls"], { ...validEnv, PLAID_ENV: "production", PLAID_ITEM_LIMIT: "-1" }).out, /no limit/);
     assert.doesNotMatch(runCli(["ls"], validEnv).out, /connections/, "sandbox Items don't count");
+});
+
+test("refuses to run outside the Docker image", () => {
+    const { code, out } = runCli(["ls"], validEnv, { configDir: false });
+    assert.equal(code, 2, out);
+    assert.match(out, /runs in Docker/);
 });
