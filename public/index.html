@@ -2,13 +2,17 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
     <title>plaid2actual</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js" defer></script>
+    <script type="module" src="/app.js"></script>
 </head>
 <body>
-    <main>
-        <h1>plaid2actual</h1>
-        <p>The web interface is on its way. The API is available under <code>/api</code>.</p>
-    </main>
+    <div id="app">
+        <div class="boot" role="status">Loading plaid2actual…</div>
+    </div>
+    <noscript>plaid2actual needs JavaScript enabled.</noscript>
 </body>
 </html>

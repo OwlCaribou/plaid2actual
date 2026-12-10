@@ -338,10 +338,16 @@ describe("settings", () => {
         assert.deepEqual(r.body, { env: "production", clientId: "client-1", hasSecret: true, countryCodes: ["US", "CA"], itemLimit: -1, redirectUri: "" });
         assert.ok(!ctx.raw().includes(PLAID_SECRET), "secret is encrypted on disk");
 
-        // An empty secret keeps the stored one.
-        await ctx.call("PUT", "/api/settings/plaid", { env: "sandbox", clientId: "client-2", secret: "" });
+        // An empty secret keeps the stored one...
+        assert.equal((await ctx.call("PUT", "/api/settings/plaid", { env: "production", clientId: "client-2", secret: "" })).status, 200);
         await ctx.call("POST", "/api/plaid/link-token", { mode: "new" });
-        assert.deepEqual(ctx.plaid.settings.at(-1), { env: "sandbox", clientId: "client-2", secret: PLAID_SECRET });
+        assert.deepEqual(ctx.plaid.settings.at(-1), { env: "production", clientId: "client-2", secret: PLAID_SECRET });
+
+        // ...but not when switching environments, since each has its own secret.
+        const switched = await ctx.call("PUT", "/api/settings/plaid", { env: "sandbox", clientId: "client-2", secret: "" });
+        assert.equal(switched.status, 400);
+        assert.match(switched.body.error, /Sandbox secret/);
+        assert.equal((await ctx.call("GET", "/api/settings/plaid")).body.env, "production");
     });
 
     test("Actual settings: validated, passwords write-only, and a new server clears the budget", async () => {
@@ -736,5 +742,21 @@ describe("review fixes", () => {
         assert.equal(runs[0].ok, false);
         assert.match(runs[0].errors[0], /SECRET_KEY/);
         assert.ok(ctx.db.read().data[userId].sync.lastRunAt, "the schedule moves on");
+    });
+
+    test("a relink whose account refresh fails keeps the bank's error", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const { itemId } = await linkBank(ctx);
+        const userId = ctx.db.read().users[0].id;
+        await ctx.db.update((d) => { d.data[userId].envs.sandbox.items[itemId].lastError = { code: "ITEM_LOGIN_REQUIRED", message: "login", at: "x" }; });
+        ctx.plaid.accountsError = plaidError("RATE_LIMIT_EXCEEDED", "slow down");
+        const r = await ctx.call("POST", `/api/banks/${itemId}/relinked`, {});
+        assert.equal(r.status, 502);
+        const bank = (await ctx.call("GET", "/api/banks")).body.banks[0];
+        assert.equal(bank.needsRelink, true, "still flagged");
+        ctx.plaid.accountsError = null;
+        assert.equal((await ctx.call("POST", `/api/banks/${itemId}/relinked`, {})).status, 200);
+        assert.equal((await ctx.call("GET", "/api/banks")).body.banks[0].needsRelink, false);
     });
 });

@@ -1,0 +1,54 @@
+/** First visit: create the password. Afterwards: log in with it. */
+import { h } from "../lib/dom.js";
+import { api } from "../lib/api.js";
+import { callout, errorSlot, field, busy } from "../lib/ui.js";
+
+const MIN_PASSWORD = 10;
+
+export function renderLogin({ setupRequired, onDone }) {
+    const error = errorSlot();
+    const password = h("input", { type: "password", autocomplete: setupRequired ? "new-password" : "current-password", required: true, minlength: setupRequired ? MIN_PASSWORD : null });
+    const confirm = setupRequired && h("input", { type: "password", autocomplete: "new-password", required: true });
+    const submit = h("button", { class: "btn btn--primary", type: "submit" }, setupRequired ? "Create password" : "Log in");
+
+    const form = h("form", { class: "form", novalidate: true },
+        field({ id: "password", label: setupRequired ? "Password" : "Password", hint: setupRequired ? `At least ${MIN_PASSWORD} characters.` : null, control: password }),
+        confirm && field({ id: "password-confirm", label: "Confirm password", control: confirm }),
+        error.el,
+        h("div", { class: "form__actions" }, submit));
+
+    form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        error.clear();
+        if (setupRequired) {
+            if (password.value.length < MIN_PASSWORD) return error.show(`Use at least ${MIN_PASSWORD} characters.`);
+            if (password.value !== confirm.value) return error.show("The passwords don't match.");
+        } else if (!password.value) {
+            return error.show("Enter your password.");
+        }
+        try {
+            await busy(submit, setupRequired ? "Creating…" : "Logging in…", () =>
+                api("POST", setupRequired ? "/api/setup" : "/api/login", { password: password.value }));
+            onDone();
+        } catch (err) {
+            error.show(err.message);
+            password.select();
+        }
+    });
+
+    queueMicrotask(() => password.focus());
+
+    return h("div", { class: "auth" },
+        h("div", { class: "auth__card" },
+            h("div", { class: "auth__brand" },
+                h("div", { class: "wordmark" }, "plaid", h("span", { class: "wordmark__arrow", "aria-hidden": "true" }, "→"), "actual"),
+                h("h1", {}, setupRequired ? "Create your password" : "Welcome back"),
+                h("p", { class: "muted" }, setupRequired
+                    ? "This password protects your Plaid and Actual settings and your linked banks."
+                    : "Enter your password to manage your bank imports.")),
+            h("div", { class: "card" },
+                setupRequired && callout("warn",
+                    h("p", {}, h("strong", {}, "There is no way to reset this password. "),
+                        "Store it somewhere safe, like a password manager. If it's lost, you'll have to set everything up again.")),
+                form)));
+}

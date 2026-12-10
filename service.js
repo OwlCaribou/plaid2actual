@@ -142,6 +142,10 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
         await updateUser(userId, (user) => {
             const secret = String(input.secret ?? "");
             if (!secret && !user.plaid.secret) throw new UserError("Secret is required.");
+            // Plaid has a separate secret per environment, so switching needs the other one.
+            if (!secret && env !== user.plaid.env) {
+                throw new UserError(`Enter your ${env === "production" ? "Production" : "Sandbox"} secret: each environment has its own.`);
+            }
             user.plaid = {
                 env,
                 clientId,
@@ -293,7 +297,7 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
      * Fetch a linked bank's accounts (and its name) from Plaid and store them. Accounts that disappeared are
      * removed along with their mappings.
      */
-    async function refreshItemAccounts(userId, itemId) {
+    async function refreshItemAccounts(userId, itemId, { clearError = false } = {}) {
         const user = readUser(userId);
         const plaid = plaidFor(user);
         const env = user.plaid.env;
@@ -324,6 +328,7 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
             it.bank = bank;
             it.institutionId = item.institution_id ?? it.institutionId;
             it.accountsFetched = true;
+            if (clearError) it.lastError = null;
             const current = new Set(accounts.map((a) => a.account_id));
             for (const [accountId, a] of Object.entries(s.accounts)) {
                 if (a.itemId !== itemId || current.has(accountId)) continue;
@@ -393,14 +398,12 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
         }
     }
 
-    /** Called after Link update mode succeeds: the bank works again, and it may now share different accounts. */
-    async function markRelinked(userId, itemId) {
-        await updateUser(userId, (user) => {
-            const item = envState(user, user.plaid.env).items[itemId];
-            if (!item) throw new UserError("That bank isn't linked.", 404);
-            item.lastError = null;
-        });
-        return refreshItemAccounts(userId, itemId);
+    /**
+     * Called after Link update mode succeeds: the bank may now share different accounts. The bank's error is
+     * cleared only once Plaid confirms it works by returning its accounts.
+     */
+    function markRelinked(userId, itemId) {
+        return refreshItemAccounts(userId, itemId, { clearError: true });
     }
 
     /**

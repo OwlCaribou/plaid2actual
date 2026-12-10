@@ -1,0 +1,76 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { openDb } from "../db.js";
+import { createCipher } from "../secrets.js";
+import { createService } from "../service.js";
+import { buildApp } from "../server.js";
+
+const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
+const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+const uiScripts = files(PUBLIC).filter((f) => f.endsWith(".js"));
+
+async function app() {
+    const db = await openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "p2a-ui-")), "db.json"));
+    const cipher = createCipher("k".repeat(64));
+    return buildApp({ db, cipher, service: createService({ db, cipher, actual: {} }) });
+}
+
+test("the page is served with a CSP that allows only our own scripts and Plaid Link", async () => {
+    const res = await (await app()).inject({ method: "GET", url: "/" });
+    assert.equal(res.statusCode, 200);
+    assert.match(res.headers["content-type"], /text\/html/);
+    const csp = res.headers["content-security-policy"];
+    assert.match(csp, /script-src 'self' https:\/\/cdn\.plaid\.com(;|$)/);
+    assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.equal(res.headers["x-content-type-options"], "nosniff");
+});
+
+test("index.html has no inline scripts and every local file it references exists", () => {
+    const html = fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8");
+    for (const [, attrs, body] of html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)) {
+        assert.match(attrs, /\bsrc=/, "inline scripts are blocked by the CSP");
+        assert.equal(body.trim(), "");
+    }
+    for (const [, ref] of html.matchAll(/(?:src|href)="(\/[^"]+)"/g)) {
+        assert.ok(fs.existsSync(path.join(PUBLIC, ref)), `${ref} exists`);
+    }
+});
+
+test("every UI script is served as JavaScript", async () => {
+    const server = await app();
+    for (const file of uiScripts) {
+        const url = `/${path.relative(PUBLIC, file).split(path.sep).join("/")}`;
+        const res = await server.inject({ method: "GET", url });
+        assert.equal(res.statusCode, 200, url);
+        assert.match(res.headers["content-type"], /javascript/, url);
+    }
+});
+
+test("every UI script parses", () => {
+    assert.ok(uiScripts.length >= 10);
+    for (const file of uiScripts) {
+        const r = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
+        assert.equal(r.status, 0, `${path.relative(PUBLIC, file)}: ${r.stderr}`);
+    }
+});
+
+test("UI modules only import files that exist", () => {
+    for (const file of uiScripts) {
+        const src = fs.readFileSync(file, "utf8");
+        for (const [, spec] of src.matchAll(/(?:from|import\()\s*["'](\.[^"']+)["']/g)) {
+            assert.ok(fs.existsSync(path.resolve(path.dirname(file), spec)), `${path.relative(PUBLIC, file)} imports ${spec}`);
+        }
+    }
+});
+
+test("the UI never renders server text as HTML", () => {
+    for (const file of uiScripts) {
+        assert.doesNotMatch(fs.readFileSync(file, "utf8"), /\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML/, path.relative(PUBLIC, file));
+    }
+});
