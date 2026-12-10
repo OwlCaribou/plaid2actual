@@ -27,25 +27,26 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 
 ## Installation
 
-1. Download the [docker-compose.yml](https://github.com/OwlCaribou/plaid2actual/blob/master/docker-compose.yml) file and set `SECRET_KEY` (generate one with `openssl rand -hex 32`).
+1. Download the [docker-compose.yml](https://github.com/OwlCaribou/plaid2actual/blob/master/docker-compose.yml) file. There's nothing to fill in.
 2. Start it: `docker compose up -d`
-3. Open http://localhost:3000 and **create your password**. There is only one account, and **there is no password reset**, so store the password somewhere safe.
+3. Open http://localhost:3000 and **create your password**. There is only one account, and **there is no password reset**: the password is the only key to your saved credentials, so store it somewhere safe.
 4. In the app:
    1. **Plaid settings**: your Plaid client ID and secret from [Developers → Keys](https://dashboard.plaid.com/developers/keys), and the environment. Each environment has its own secret: use Production for real banks, or Sandbox to try things out with Plaid's test banks (username `user_good`, password `pass_good`).
    2. **Actual settings**: your Actual server's URL (as reachable from the container, e.g. `http://actual_server:5006` on the same Docker network) and password, then pick the budget.
    3. **Banks**: link your banks.
    4. **Account mapping**: choose which Actual account each bank account imports into (create the accounts in Actual first).
 
-`/config` holds your settings, linked banks and sync progress. Plaid and Actual credentials and bank access tokens are encrypted with `SECRET_KEY`. Keep the volume and the key private, and don't change the key: stored credentials can't be read without it and would have to be re-entered.
+`/config` holds your settings, linked banks and sync progress. Your Plaid and Actual credentials and bank access tokens are encrypted with a key that only your password can unlock; neither the password nor a hash of it is stored. plaid2actual also keeps no local copy of your budget: it downloads it for each import and deletes it afterwards, along with the Actual server's login token. So a copy of `/config` on its own is useless without the password.
+
+**After plaid2actual restarts** (a container restart, an update, a reboot), scheduled imports wait until you log in once, because nothing else can unlock your credentials. Logging out doesn't pause them.
 
 ## Parameters
 
 | Environment Variable | Required | Description |
 |----------------------|----------|-------------|
-| `SECRET_KEY`         | Yes      | At least 32 characters. Encrypts the credentials stored in `/config` and signs logins. Generate with `openssl rand -hex 32`. |
 | `DEBUG`              | No       | Set to `1` for request logs and the Actual API's internal logging. |
 
-Everything else is set in the app.
+Nothing is required; everything is set in the app.
 
 ## Plaid plans and connections
 
@@ -71,4 +72,5 @@ Linking OAuth banks from a desktop browser on `http://localhost` works without a
 - The first import doesn't create a starting balance; add one manually in Actual. The balance check helps you find the right number.
 - Right after linking, Plaid may still be fetching history. If an import says so, wait a few minutes and try again.
 - Investment accounts aren't supported (`/transactions/sync` doesn't cover them).
-- There is one account and no password reset. If you lose the password, delete `/config/db.json` and set everything up again (linked banks are lost, and on the Trial plan linking them again uses new connections).
+- There is one account and no password reset, and the password is the only way to decrypt your saved credentials. If you lose it, delete `/config/db.json` and set everything up again (linked banks are lost, and on the Trial plan linking them again uses new connections).
+- After a restart, imports are paused until you log in.

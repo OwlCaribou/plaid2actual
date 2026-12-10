@@ -128,11 +128,11 @@ async function route() {
     refreshShell();
 }
 
-async function showLogin(setupRequired) {
+async function showLogin(setupRequired, locked = false) {
     shell = null;
     document.body.classList.remove("nav-open");
     document.title = setupRequired ? "Create your password · plaid2actual" : "Log in · plaid2actual";
-    mount(root, renderLogin({ setupRequired, onDone: showApp, onAccountExists: () => showLogin(false) }));
+    mount(root, renderLogin({ setupRequired, locked, onDone: showApp, onAccountExists: () => showLogin(false) }));
 }
 
 async function showApp() {
@@ -151,17 +151,24 @@ async function showApp() {
 }
 
 async function start() {
-    setUnauthorizedHandler(() => {
-        if (shell) {
-            toast("Your session ended. Log in again.", "info");
-            showLogin(false);
+    setUnauthorizedHandler(async () => {
+        if (!shell) return;
+        shell = null;
+        // After a restart every session ends; the login page then explains that imports are paused.
+        let locked = false;
+        try {
+            locked = (await api("GET", "/api/session")).locked;
+        } catch {
+            // Show the plain login page.
         }
+        toast(locked ? "plaid2actual restarted. Log in to resume imports." : "Your session ended. Log in again.", "info");
+        showLogin(false, locked);
     });
     window.addEventListener("hashchange", route);
     try {
         const session = await api("GET", "/api/session");
         if (session.user) showApp();
-        else showLogin(session.setupRequired);
+        else showLogin(session.setupRequired, session.locked);
     } catch (e) {
         mount(root, h("div", { class: "boot" }, loadError(e.message, start)));
     }

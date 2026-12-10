@@ -6,7 +6,7 @@ import { withDefaults, isReadyToSync } from "./service.js";
  *
  * @param {{
  *   db: { read(): any },
- *   service: { importNow(userId: string, opts: object): Promise<any>, isRunning(userId: string): boolean },
+ *   service: { importNow(userId: string, opts: object): Promise<any>, isRunning(userId: string): boolean, isUnlocked(userId: string): boolean },
  *   clock?: () => Date,
  *   tickMs?: number,
  *   log?: Pick<Console, "log" | "error">,
@@ -18,6 +18,8 @@ export function createScheduler({ db, service, clock = () => new Date(), tickMs 
     // When each user's import was last attempted, so a failure that couldn't even be recorded
     // still waits a full interval instead of retrying every tick.
     const attempted = new Map();
+    // Users we've already logged as waiting for a login (their credentials are locked after a restart).
+    const warnedLocked = new Set();
 
     /** Users whose next import is due now. */
     function dueUsers() {
@@ -26,6 +28,14 @@ export function createScheduler({ db, service, clock = () => new Date(), tickMs 
             .filter(([userId, raw]) => {
                 const user = withDefaults(raw);
                 if (!isReadyToSync(user) || service.isRunning(userId)) return false;
+                if (!service.isUnlocked(userId)) {
+                    if (!warnedLocked.has(userId)) {
+                        warnedLocked.add(userId);
+                        log.log("Scheduled imports are paused until you log in (saved credentials are locked after a restart).");
+                    }
+                    return false;
+                }
+                warnedLocked.delete(userId);
                 const last = Math.max(user.sync.lastRunAt ? Date.parse(user.sync.lastRunAt) : 0, attempted.get(userId) ?? 0);
                 return now - last >= user.sync.intervalMinutes * 60_000;
             })

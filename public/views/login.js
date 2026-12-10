@@ -5,7 +5,7 @@ import { callout, errorSlot, field, busy } from "../lib/ui.js";
 
 const MIN_PASSWORD = 10;
 
-export function renderLogin({ setupRequired, onDone, onAccountExists }) {
+export function renderLogin({ setupRequired, locked = false, onDone, onAccountExists }) {
     const error = errorSlot();
     const password = h("input", { type: "password", autocomplete: setupRequired ? "new-password" : "current-password", required: true, minlength: setupRequired ? MIN_PASSWORD : null });
     const confirm = setupRequired && h("input", { type: "password", autocomplete: "new-password", required: true });
@@ -46,11 +46,13 @@ export function renderLogin({ setupRequired, onDone, onAccountExists }) {
                 h("div", { class: "wordmark" }, "plaid", h("span", { class: "wordmark__arrow", "aria-hidden": "true" }, "→"), "actual"),
                 h("h1", {}, setupRequired ? "Create your password" : "Welcome back"),
                 h("p", { class: "muted" }, setupRequired
-                    ? "This password protects your Plaid and Actual settings and your linked banks."
+                    ? "This password encrypts your Plaid and Actual credentials and your linked banks."
                     : "Enter your password to manage your bank imports.")),
             h("div", { class: "card" },
                 setupRequired && callout("warn",
                     h("p", {}, h("strong", {}, "There is no way to reset this password. "),
-                        "Store it somewhere safe, like a password manager. If it's lost, you'll have to set everything up again.")),
+                        "It's the only key to your saved credentials, so store it somewhere safe, like a password manager. If it's lost, you'll have to set everything up again, and on Plaid's Trial plan linking your banks again uses new connections."),
+                    h("p", {}, "After plaid2actual restarts, imports wait until you log in once.")),
+                locked && callout("info", h("p", {}, "plaid2actual restarted, so imports are paused. Log in to unlock your saved credentials and resume them.")),
                 form)));
 }

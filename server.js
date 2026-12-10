@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import fastifyCookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
-import { hashPassword, verifyPassword, SecretError } from "./secrets.js";
+import { createUserKeys, unlockUserKeys, SecretError } from "./secrets.js";
 import { createSessions, createThrottle } from "./auth.js";
-import { UserError } from "./service.js";
+import { UserError, withDefaults, isReadyToSync } from "./service.js";
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const MIN_PASSWORD = 10;
@@ -30,13 +30,14 @@ const CSP = [
  *
  * @param {{
  *   db: Awaited<ReturnType<typeof import("./db.js").openDb>>,
- *   cipher: ReturnType<typeof import("./secrets.js").createCipher>,
+ *   keys: ReturnType<typeof import("./secrets.js").createKeyring>,
+ *   sessionSecret?: string,
  *   service: ReturnType<typeof import("./service.js").createService>,
  *   clock?: () => Date,
  *   logLevel?: string,
  * }} deps
  */
-export function buildApp({ db, cipher, service, clock = () => new Date(), logLevel = "error" }) {
+export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes(32).toString("hex"), clock = () => new Date(), logLevel = "error" }) {
     const app = Fastify({ logger: { level: logLevel }, trustProxy: true });
     const sessions = createSessions({ clock });
     const throttle = createThrottle({ clock });
@@ -44,7 +45,9 @@ export function buildApp({ db, cipher, service, clock = () => new Date(), logLev
     // JSON only: together with SameSite=strict cookies this blocks cross-site form posts.
     app.removeContentTypeParser("text/plain");
 
-    app.register(fastifyCookie, { secret: cipher.sessionKey });
+    // Sessions are signed with a key that only lives in this process, so a restart logs everyone out. That's
+    // deliberate: saved credentials are locked after a restart until the password unlocks them again.
+    app.register(fastifyCookie, { secret: sessionSecret });
     app.register(fastifyStatic, { root: PUBLIC_DIR, prefix: "/", index: "index.html" });
 
     app.addHook("onSend", async (request, reply, payload) => {
@@ -83,7 +86,10 @@ export function buildApp({ db, cipher, service, clock = () => new Date(), logLev
         const all = users();
         const userId = sessions.userId(request);
         const user = all.find((u) => u.id === userId);
-        return { setupRequired: all.length === 0, user: user ? publicUser(user) : null };
+        // locked: saved credentials are still encrypted (after a restart) and imports wait for a login.
+        const owner = all[0];
+        const locked = Boolean(owner) && !keys.has(owner.id) && isReadyToSync(withDefaults(db.read().data[owner.id]));
+        return { setupRequired: all.length === 0, locked, user: user ? publicUser(user) : null };
     });
 
     /** First visit: choose the password for the one and only account. There is no password reset. */
@@ -92,14 +98,19 @@ export function buildApp({ db, cipher, service, clock = () => new Date(), logLev
         if (password.length < MIN_PASSWORD) throw new UserError(`Use a password of at least ${MIN_PASSWORD} characters.`);
         if (password.length > 1024) throw new UserError("That password is too long.");
 
-        const passwordHash = await hashPassword(password);
+        // Refuse before the (deliberately slow) key derivation, so this can't be used to load the server.
+        if (users().length) throw new UserError("An account already exists. Log in instead.", 409);
+        // The password is the only key to the saved credentials: no hash of it is stored, only the data key
+        // wrapped with a key derived from it.
+        const { record, cipher } = await createUserKeys(password);
         const user = await db.update((draft) => {
             if (draft.users.length) throw new UserError("An account already exists. Log in instead.", 409);
-            const created = { id: crypto.randomUUID(), passwordHash, createdAt: clock().toISOString() };
+            const created = { id: crypto.randomUUID(), keys: record, createdAt: clock().toISOString() };
             draft.users.push(created);
             draft.data[created.id] = {};
             return created;
         });
+        keys.set(user.id, cipher);
         sessions.issue(request, reply, user.id);
         return { user: publicUser(user) };
     });
@@ -115,10 +126,15 @@ export function buildApp({ db, cipher, service, clock = () => new Date(), logLev
         const user = users()[0];
         if (!user) throw new UserError("Create your password first.", 409);
         const password = String(request.body?.password ?? "");
-        if (!(await verifyPassword(password, user.passwordHash))) {
-            throttle.fail(LOGIN_THROTTLE_KEY);
-            throw new UserError("Wrong password.", 401);
+        if (!user.keys) {
+            throw new UserError("This account was created by an older version of plaid2actual. Delete /config/db.json and set it up again.", 409);
         }
+        // Count the attempt before the slow check, so parallel guesses can't all slip past the limit.
+        throttle.fail(LOGIN_THROTTLE_KEY);
+        const cipher = await unlockUserKeys(password, user.keys);
+        if (!cipher) throw new UserError("Wrong password.", 401);
+        // Unlocked until the next restart, so scheduled imports keep running after logout.
+        keys.set(user.id, cipher);
         throttle.succeed(LOGIN_THROTTLE_KEY);
         sessions.issue(request, reply, user.id);
         return { user: publicUser(user) };

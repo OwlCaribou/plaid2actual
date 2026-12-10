@@ -19,14 +19,3 @@ export function configDir(env = process.env) {
     }
     return dir;
 }
-
-/** The key that encrypts stored secrets and signs login sessions. */
-export function secretKey(env = process.env) {
-    const key = env.SECRET_KEY || "";
-    if (key.length < 32) {
-        throw new ConfigError(
-            `SECRET_KEY must be set to at least 32 characters (got ${key.length}). Generate one with: openssl rand -hex 32`
-        );
-    }
-    return key;
-}

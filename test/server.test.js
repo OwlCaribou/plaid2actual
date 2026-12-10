@@ -6,12 +6,12 @@ import path from "node:path";
 import * as actual from "@actual-app/api";
 import { PlaidError } from "plaid";
 import { openDb } from "../db.js";
-import { createCipher } from "../secrets.js";
+import crypto from "node:crypto";
+import { createCipher, createKeyring } from "../secrets.js";
 import { createService } from "../service.js";
 import { buildApp } from "../server.js";
 import { ActualError } from "../actual.js";
 
-const KEY = "k".repeat(64);
 const PLAID_SECRET = "plaid-secret-value-123";
 const ACTUAL_PASSWORD = "actual-password-value-456";
 const ACCESS_TOKEN = "access-sandbox-token-789";
@@ -128,16 +128,28 @@ const tx = (id, account_id, date, amount, extra = {}) => ({
 async function makeApp() {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "p2a-server-")), "db.json");
     const db = await openDb(file);
-    const cipher = createCipher(KEY);
     const plaid = fakePlaid();
     let now = Date.parse("2025-07-01T12:00:00Z");
     const clock = () => new Date(now);
-    const service = createService({ db, cipher, actual: runner, plaidFactory: plaid.factory, clock });
-    const app = buildApp({ db, cipher, service, clock });
-    await app.ready();
+    // A "process": its own keyring and session key, like one run of the container.
+    const boot = async () => {
+        const keys = createKeyring();
+        const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock });
+        const app = buildApp({ db, keys, service, clock });
+        await app.ready();
+        return { keys, service, app };
+    };
+    let { keys, service, app } = await boot();
 
     const ctx = {
-        app, db, file, plaid, service,
+        db, file, plaid,
+        get app() { return app; },
+        get keys() { return keys; },
+        get service() { return service; },
+        /** Simulate a container restart: same database, fresh memory. */
+        async restart() {
+            ({ keys, service, app } = await boot());
+        },
         advance: (ms) => (now += ms),
         cookie: null,
         async call(method, url, payload, { cookie = ctx.cookie, headers = {} } = {}) {
@@ -188,7 +200,7 @@ async function linkBank(ctx) {
 describe("account setup and login", () => {
     test("first visit asks for a password, creates the only account and signs in", async () => {
         const ctx = await makeApp();
-        assert.deepEqual((await ctx.call("GET", "/api/session")).body, { setupRequired: true, user: null });
+        assert.deepEqual((await ctx.call("GET", "/api/session")).body, { setupRequired: true, locked: false, user: null });
 
         const r = await signUp(ctx);
         assert.deepEqual(Object.keys(r.body.user), ["id"], "no username");
@@ -206,9 +218,10 @@ describe("account setup and login", () => {
         assert.equal(again.status, 409);
         assert.equal(ctx.db.read().users.length, 1);
 
-        // The password is stored hashed.
+        // Neither the password nor a hash of it is stored: only the data key, wrapped with a key derived from it.
         assert.ok(!ctx.raw().includes("correct horse battery"));
-        assert.match(ctx.db.read().users[0].passwordHash, /^scrypt\$/);
+        assert.deepEqual(Object.keys(ctx.db.read().users[0].keys).sort(), ["kdf", "salt", "wrappedKey"]);
+        assert.equal(ctx.db.read().users[0].passwordHash, undefined);
     });
 
     for (const [name, body, pattern] of [
@@ -300,15 +313,12 @@ describe("sessions", () => {
         assert.equal((await ctx.call("GET", "/api/status")).status, 401);
     });
 
-    test("a session signed with a different SECRET_KEY is rejected", async () => {
+    test("a restart ends every session", async () => {
         const ctx = await makeApp();
         await signUp(ctx);
-        const clock = () => new Date("2025-07-01T12:00:00Z");
-        const sameKey = buildApp({ db: ctx.db, cipher: createCipher(KEY), service: ctx.service, clock });
-        const otherKey = buildApp({ db: ctx.db, cipher: createCipher("z".repeat(64)), service: ctx.service, clock });
-        const get = (app) => app.inject({ method: "GET", url: "/api/status", headers: { cookie: ctx.cookie } });
-        assert.equal((await get(sameKey)).statusCode, 200);
-        assert.equal((await get(otherKey)).statusCode, 401);
+        assert.equal((await ctx.call("GET", "/api/status")).status, 200);
+        await ctx.restart();
+        assert.equal((await ctx.call("GET", "/api/status")).status, 401);
     });
 });
 
@@ -732,15 +742,15 @@ describe("review fixes", () => {
         await configure(ctx);
         await linkBank(ctx);
         await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
-        // Simulate SECRET_KEY having changed: the stored Plaid secret can't be decrypted.
+        // Simulate a corrupted stored secret: it can't be decrypted with the user's key.
         const userId = ctx.db.read().users[0].id;
-        await ctx.db.update((d) => { d.data[userId].plaid.secret = createCipher("z".repeat(64)).encrypt("x"); });
+        await ctx.db.update((d) => { d.data[userId].plaid.secret = createCipher(crypto.randomBytes(32)).encrypt("x"); });
         const r = await ctx.call("POST", "/api/import", {});
         assert.equal(r.status, 500);
-        assert.match(r.body.error, /SECRET_KEY/);
+        assert.match(r.body.error, /Could not decrypt/);
         const runs = (await ctx.call("GET", "/api/runs")).body;
         assert.equal(runs[0].ok, false);
-        assert.match(runs[0].errors[0], /SECRET_KEY/);
+        assert.match(runs[0].errors[0], /Could not decrypt/);
         assert.ok(ctx.db.read().data[userId].sync.lastRunAt, "the schedule moves on");
     });
 
@@ -758,5 +768,87 @@ describe("review fixes", () => {
         ctx.plaid.accountsError = null;
         assert.equal((await ctx.call("POST", `/api/banks/${itemId}/relinked`, {})).status, 200);
         assert.equal((await ctx.call("GET", "/api/banks")).body.banks[0].needsRelink, false);
+    });
+
+});
+
+describe("password-protected credentials", () => {
+    test("after a restart, credentials stay locked until the password unlocks them", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        await linkBank(ctx);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+        const userId = ctx.db.read().users[0].id;
+
+        await ctx.restart();
+        assert.equal(ctx.keys.has(userId), false);
+        assert.equal((await ctx.call("GET", "/api/session", undefined, { cookie: null })).body.locked, true, "the login page can say imports are paused");
+        assert.equal(ctx.service.isUnlocked(userId), false);
+        await assert.rejects(ctx.service.importNow(userId, { trigger: "schedule" }), (e) => e.status === 423 && /Log in to unlock/.test(e.message));
+
+        // A wrong password doesn't unlock anything.
+        assert.equal((await ctx.call("POST", "/api/login", { password: "not my password" }, { cookie: null })).status, 401);
+        assert.equal(ctx.keys.has(userId), false);
+
+        const ok = await ctx.call("POST", "/api/login", { password: "correct horse battery" }, { cookie: null });
+        ctx.cookie = sessionCookie(ok.res);
+        assert.equal(ctx.service.isUnlocked(userId), true);
+        assert.equal((await ctx.call("GET", "/api/session")).body.locked, false);
+        // The saved Plaid secret and bank token are readable again.
+        await ctx.call("POST", "/api/plaid/link-token", { mode: "update", itemId: "item-1" });
+        assert.equal(ctx.plaid.settings.at(-1).secret, PLAID_SECRET);
+        assert.equal(ctx.plaid.calls.at(-1).req.access_token, ACCESS_TOKEN);
+    });
+
+    test("logging out keeps credentials unlocked so scheduled imports continue", async () => {
+        const ctx = await makeApp();
+        await signUp(ctx);
+        const userId = ctx.db.read().users[0].id;
+        await ctx.call("POST", "/api/logout");
+        assert.equal(ctx.service.isUnlocked(userId), true);
+    });
+
+    test("nothing in the database can decrypt the saved credentials without the password", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        await linkBank(ctx);
+        const raw = ctx.raw();
+        for (const secret of [PLAID_SECRET, ACTUAL_PASSWORD, ACCESS_TOKEN, "correct horse battery"]) {
+            assert.ok(!raw.includes(secret), secret);
+        }
+    });
+
+    test("parallel login guesses can't get past the limit", async () => {
+        const ctx = await makeApp();
+        await signUp(ctx);
+        const results = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+            ctx.call("POST", "/api/login", { password: `wrong guess ${i}` }, { cookie: null })));
+        const statuses = results.map((r) => r.status);
+        assert.ok(statuses.filter((s) => s === 401).length <= 5, statuses.join(","));
+        assert.ok(statuses.includes(429));
+    });
+
+    test("setup refuses before deriving keys once an account exists", async () => {
+        const ctx = await makeApp();
+        await signUp(ctx);
+        const started = Date.now();
+        const r = await ctx.call("POST", "/api/setup", { password: "another long password" }, { cookie: null });
+        assert.equal(r.status, 409);
+        assert.ok(Date.now() - started < 50, "no key derivation");
+    });
+
+    test("the paused-imports notice only shows when imports are set up", async () => {
+        const ctx = await makeApp();
+        await signUp(ctx);
+        await ctx.restart();
+        assert.equal((await ctx.call("GET", "/api/session", undefined, { cookie: null })).body.locked, false);
+    });
+
+    test("an account from an older build gets a clear message instead of an error", async () => {
+        const ctx = await makeApp();
+        await ctx.db.update((d) => { d.users.push({ id: "old", passwordHash: "scrypt$x", createdAt: "2025-01-01" }); });
+        const r = await ctx.call("POST", "/api/login", { password: "whatever password" });
+        assert.equal(r.status, 409);
+        assert.match(r.body.error, /older version.*db\.json/);
     });
 });

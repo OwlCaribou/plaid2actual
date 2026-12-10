@@ -67,13 +67,13 @@ const isHttpUrl = (s) => {
  *
  * @param {{
  *   db: Awaited<ReturnType<typeof import("./db.js").openDb>>,
- *   cipher: ReturnType<typeof import("./secrets.js").createCipher>,
+ *   keys: ReturnType<typeof import("./secrets.js").createKeyring>,
  *   actual: ReturnType<typeof import("./actual.js").createActualRunner>,
  *   plaidFactory?: typeof createPlaidClient,
  *   clock?: () => Date,
  * }} deps
  */
-export function createService({ db, cipher, actual, plaidFactory = createPlaidClient, clock = () => new Date() }) {
+export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date() }) {
     const running = new Set();
 
     const readUser = (userId) => withDefaults(structuredClone(db.read().data[userId]));
@@ -83,12 +83,19 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
             return fn(draft.data[userId]);
         });
 
-    function plaidFor(user) {
+    /** The user's unlocked cipher. Stored secrets can only be read after the user has logged in since the last restart. */
+    function keyFor(userId) {
+        const cipher = keys.get(userId);
+        if (!cipher) throw new UserError("Log in to unlock your saved credentials.", 423);
+        return cipher;
+    }
+
+    function plaidFor(user, cipher) {
         if (!isPlaidConfigured(user)) throw new UserError("Set up your Plaid settings first.");
         return plaidFactory({ env: user.plaid.env, clientId: user.plaid.clientId, secret: cipher.decrypt(user.plaid.secret) });
     }
 
-    function actualCreds(user, { needBudget = true } = {}) {
+    function actualCreds(user, cipher, { needBudget = true } = {}) {
         if (!user.actual.serverUrl || !user.actual.password) throw new UserError("Set up your Actual settings first.");
         if (needBudget && !user.actual.budgetId) throw new UserError("Choose an Actual budget first.");
         return {
@@ -122,6 +129,7 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
     }
 
     async function updatePlaidSettings(userId, input = {}) {
+        const cipher = keyFor(userId);
         const env = String(input.env ?? "").trim().toLowerCase();
         if (!PLAID_ENVS.includes(env)) throw new UserError("Environment must be Sandbox or Production.");
         const clientId = String(input.clientId ?? "").trim();
@@ -171,6 +179,7 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
     }
 
     async function updateActualSettings(userId, input = {}) {
+        const cipher = keyFor(userId);
         const serverUrl = String(input.serverUrl ?? "").trim().replace(/\/+$/, "");
         if (!isHttpUrl(serverUrl)) throw new UserError("Server URL must be an http:// or https:// address.");
 
@@ -196,9 +205,10 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
     }
 
     async function listBudgets(userId) {
+        const cipher = keyFor(userId);
         const user = readUser(userId);
         try {
-            return await actual.listBudgets(userId, actualCreds(user, { needBudget: false }));
+            return await actual.listBudgets(userId, actualCreds(user, cipher, { needBudget: false }));
         } catch (e) {
             throw external(e);
         }
@@ -265,8 +275,9 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
      * without using another connection.
      */
     async function linkToken(userId, { mode = "new", itemId, languages } = {}) {
+        const cipher = keyFor(userId);
         const user = readUser(userId);
-        const plaid = plaidFor(user);
+        const plaid = plaidFor(user, cipher);
         const state = envState(user, user.plaid.env);
         const request = {
             user: { client_user_id: userId },
@@ -298,8 +309,9 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
      * removed along with their mappings.
      */
     async function refreshItemAccounts(userId, itemId, { clearError = false } = {}) {
+        const cipher = keyFor(userId);
         const user = readUser(userId);
-        const plaid = plaidFor(user);
+        const plaid = plaidFor(user, cipher);
         const env = user.plaid.env;
         const stored = envState(user, env).items[itemId];
         if (!stored) throw new UserError("That bank isn't linked.", 404);
@@ -344,13 +356,14 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
 
     /** Finish linking a new bank. Refuses accounts that are already linked, so a duplicate doesn't use a connection. */
     async function exchangePublicToken(userId, { publicToken, institutionId, institutionName, accountMasks = [] } = {}) {
+        const cipher = keyFor(userId);
         if (!publicToken || typeof publicToken !== "string") throw new UserError("publicToken is required.");
         if (!Array.isArray(accountMasks) || accountMasks.some((m) => m != null && typeof m !== "string")) {
             throw new UserError("accountMasks must be a list of account masks.");
         }
         const masks = new Set(accountMasks.filter(Boolean));
         const user = readUser(userId);
-        const plaid = plaidFor(user);
+        const plaid = plaidFor(user, cipher);
         const env = user.plaid.env;
         const state = envState(user, env);
 
@@ -411,6 +424,7 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
      * caller must confirm that explicitly.
      */
     async function unlinkItem(userId, itemId, { confirmNoRefund } = {}) {
+        const cipher = keyFor(userId);
         if (confirmNoRefund !== true) {
             throw new UserError("Unlinking doesn't free up a connection. Confirm with confirmNoRefund: true to unlink anyway.");
         }
@@ -421,7 +435,7 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
 
         let warning = null;
         try {
-            await plaidFor(user).item.remove({ access_token: cipher.decrypt(item.token) });
+            await plaidFor(user, cipher).item.remove({ access_token: cipher.decrypt(item.token) });
         } catch (e) {
             // Already removed or invalid on Plaid's side: still clean up here.
             warning = `Plaid could not remove it (${describeError(e, env)}); it was removed here anyway.`;
@@ -445,9 +459,10 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
     // --- Accounts & mappings ----------------------------------------------------------------------
 
     async function listActualAccounts(userId) {
+        const cipher = keyFor(userId);
         const user = readUser(userId);
         try {
-            return await actual.withBudget(userId, actualCreds(user), async (api) =>
+            return await actual.withBudget(userId, actualCreds(user, cipher), async (api) =>
                 (await api.getAccounts())
                     .filter((a) => !a.closed)
                     .map((a) => ({ id: a.id, name: a.name, offbudget: Boolean(a.offbudget) }))
@@ -519,9 +534,10 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
     }
 
     async function runImport(userId, { since, actualAccountId, trigger }) {
+        const cipher = keyFor(userId);
         const user = readUser(userId);
-        const plaid = plaidFor(user);
-        const creds = actualCreds(user);
+        const plaid = plaidFor(user, cipher);
+        const creds = actualCreds(user, cipher);
         const env = user.plaid.env;
         const state = envState(user, env);
 
@@ -603,9 +619,10 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
 
     /** Compare Actual balances with the balances Plaid reports (free, cached /accounts/get, so they may lag). */
     async function checkBalances(userId) {
+        const cipher = keyFor(userId);
         const user = readUser(userId);
-        const plaid = plaidFor(user);
-        const creds = actualCreds(user);
+        const plaid = plaidFor(user, cipher);
+        const creds = actualCreds(user, cipher);
         const env = user.plaid.env;
         const state = envState(user, env);
 
@@ -699,5 +716,6 @@ export function createService({ db, cipher, actual, plaidFactory = createPlaidCl
         listRuns,
         status,
         isRunning: (userId) => running.has(userId),
+        isUnlocked: (userId) => keys.has(userId),
     };
 }

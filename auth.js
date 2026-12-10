@@ -8,7 +8,7 @@ export const SESSION_DAYS = 7;
  */
 export function createSessions({ clock = () => new Date() } = {}) {
     return {
-        /** Sign the user in: `userId.expiresAtMs`, HMAC-signed by @fastify/cookie with a key derived from SECRET_KEY. */
+        /** Sign the user in: `userId.expiresAtMs`, HMAC-signed by @fastify/cookie with a per-process key. */
         issue(request, reply, userId) {
             const maxAge = SESSION_DAYS * 24 * 60 * 60;
             reply.setCookie(SESSION_COOKIE, `${userId}.${clock().getTime() + maxAge * 1000}`, {

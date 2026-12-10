@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from "node:path";
-import { configDir, secretKey, PORT, ConfigError } from "./config.js";
-import { createCipher } from "./secrets.js";
+import { configDir, PORT, ConfigError } from "./config.js";
+import { createKeyring } from "./secrets.js";
 import { openDb } from "./db.js";
 import { createActualRunner } from "./actual.js";
 import { createService } from "./service.js";
@@ -10,12 +10,13 @@ import { buildApp } from "./server.js";
 
 async function main() {
     const dir = configDir();
-    const cipher = createCipher(secretKey());
+    // Saved credentials are encrypted with each user's password; they're unlocked in memory at login.
+    const keys = createKeyring();
     const db = await openDb(path.join(dir, "db.json"));
     const actual = createActualRunner({ dataRoot: path.join(dir, "actual-data") });
-    const service = createService({ db, cipher, actual });
+    const service = createService({ db, keys, actual });
     const scheduler = createScheduler({ db, service });
-    const app = buildApp({ db, cipher, service, logLevel: process.env.DEBUG ? "info" : "error" });
+    const app = buildApp({ db, keys, service, logLevel: process.env.DEBUG ? "info" : "error" });
 
     await app.listen({ port: PORT, host: "0.0.0.0" });
     console.log(`plaid2actual is running on port ${PORT}`);

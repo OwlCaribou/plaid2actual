@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { openDb } from "../db.js";
-import { createCipher } from "../secrets.js";
+import { createKeyring } from "../secrets.js";
 import { createService } from "../service.js";
 import { buildApp } from "../server.js";
 
@@ -16,8 +16,8 @@ const uiScripts = files(PUBLIC).filter((f) => f.endsWith(".js"));
 
 async function app() {
     const db = await openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "p2a-ui-")), "db.json"));
-    const cipher = createCipher("k".repeat(64));
-    return buildApp({ db, cipher, service: createService({ db, cipher, actual: {} }) });
+    const keys = createKeyring();
+    return buildApp({ db, keys, service: createService({ db, keys, actual: {} }) });
 }
 
 test("the page is served with a CSP that allows only our own scripts and Plaid Link", async () => {

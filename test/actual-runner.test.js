@@ -97,3 +97,22 @@ test("listBudgets returns each budget once", async () => {
     const budgets = await createActualRunner({ dataRoot: dataRoot(), api: fakeApi() }).listBudgets("u1", creds);
     assert.deepEqual(budgets, [{ name: "B", value: "g1" }]);
 });
+
+test("Actual's local data is deleted after every session and at startup", async () => {
+    const root = dataRoot();
+    fs.mkdirSync(path.join(root, "leftover"), { recursive: true });
+    fs.writeFileSync(path.join(root, "leftover", "global-store.json"), "{\"user-token\":\"t\"}");
+    const runner = createActualRunner({ dataRoot: root, api: fakeApi() });
+    assert.equal(fs.existsSync(path.join(root, "leftover")), false, "crash leftovers removed");
+
+    let seenDir;
+    await runner.withBudget("u1", creds, async () => {
+        seenDir = path.join(root, "u1");
+        assert.equal(fs.existsSync(seenDir), true, "exists during the session");
+        fs.writeFileSync(path.join(seenDir, "db.sqlite"), "budget");
+    });
+    assert.equal(fs.existsSync(seenDir), false, "gone afterwards");
+
+    await assert.rejects(runner.withBudget("u1", creds, async () => { throw new Error("boom"); }));
+    assert.equal(fs.existsSync(seenDir), false, "gone after a failure too");
+});

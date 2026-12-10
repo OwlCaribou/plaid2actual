@@ -12,11 +12,11 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 - `service.js`: everything a signed-in user can do (settings, link/relink/unlink, mappings, import, balance check). Reads and writes the db.
 - `scheduler.js`: runs each user's import every `sync.intervalMinutes`.
 - `db.js`: the database: one JSON file (`/config/db.json`), serialized atomic writes.
-- `secrets.js`: AES-GCM encryption of stored secrets and password hashing, keyed by `SECRET_KEY`.
+- `secrets.js`: AES-GCM encryption of stored secrets with a per-user data key, wrapped with a key derived from the user's password (scrypt). The in-memory keyring holds unlocked keys.
 - `plaid.js`: Plaid client per user and the `/transactions/sync` loop.
 - `actual.js`: the Actual runner (global queue) and Plaid → Actual transaction mapping/reconciliation.
 - `helpers.js`: pure helpers.
-- `config.js`: `SECRET_KEY`, config dir, port.
+- `config.js`: config dir and port.
 - `public/`: the web UI. No build step: `index.html`, `app.js` (session check, sidebar, hash router), `lib/` (DOM helper, API client, formatting, shared UI, Plaid Link) and one module per page in `views/`.
 - `test/`: `node:test` suite.
 - `Dockerfile` / `docker-compose.yml`: container image and example deployment.
@@ -42,7 +42,10 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 ### Security
 
 - All Actual API use goes through the runner in `actual.js` (`withBudget` / `listBudgets`). `@actual-app/api` is a process-wide singleton, so never call it directly from request handlers.
-- Secrets (Plaid secret, bank access tokens, Actual passwords) are stored only via `cipher.encrypt` and are write-only in the API: return `hasX: true`, never the value.
+- Secrets (Plaid secret, bank access tokens, Actual passwords) are stored only via the user's cipher (`keyFor(userId)` in `service.js`) and are write-only in the API: return `hasX: true`, never the value.
+- The password is the only key to stored secrets. Never store the password, a hash of it, or an unwrapped data key on disk, and never add a server-wide key that could decrypt them. After a restart, keys are locked until login; code that needs secrets must handle the locked state (423).
+- The Actual runner deletes Actual's local data (budget copy, server token, budget keys) after every session and at startup. Keep it that way: it would otherwise be readable without the password.
+- Session cookies are signed with a random per-process key, so a restart logs everyone out (which is what unlocks the keys again).
 - Every API route except session/setup/login/logout must require a session (the `sessions` test lists them; add new routes there).
 - There is one account with a password and no username, and no password reset. Don't add flows that replace the password without the current one.
 
@@ -67,7 +70,7 @@ Keep these in sync with any parameter changes:
 
 - `docker-compose.yml` (documents required and optional env vars)
 - The **Parameters** table in `README.md` (the only other place variables are documented)
-- Startup configuration problems (`SECRET_KEY`, config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app.
+- Startup configuration problems (the config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app; there are no user environment variables besides `DEBUG`.
 - New files needed at runtime must be added to the `Dockerfile` `COPY` and the `.dockerignore` allowlist.
 
 plaid2actual only supports running in Docker. `PLAID2ACTUAL_CONFIG_DIR` is set to `/config` by the `Dockerfile`, and the app refuses to start without it. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`. Tests set it to a temp dir. Don't add ways to run the app outside the container (env files, configurable ports). Keep environment variables to a minimum; settings belong in the app.

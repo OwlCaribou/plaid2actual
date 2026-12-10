@@ -27,6 +27,10 @@ export class ActualError extends Error {
  * @param {{dataRoot: string, api?: typeof actual}} opts `dataRoot` holds one budget cache folder per user
  */
 export function createActualRunner({ dataRoot, api = actual }) {
+    // Actual's local data (a plain copy of the budget, the server's login token, the budget's encryption keys)
+    // is deleted after every session, and anything left by a crash is deleted now. Only the user's password
+    // can unlock what stays in /config.
+    fs.rmSync(dataRoot, { recursive: true, force: true });
     let queue = Promise.resolve();
     const exclusive = (fn) => {
         const run = queue.then(fn);
@@ -34,8 +38,15 @@ export function createActualRunner({ dataRoot, api = actual }) {
         return run;
     };
 
+    const dataDirFor = (userId) => path.join(dataRoot, userId);
+
+    async function disconnect(userId) {
+        await api.shutdown().catch(() => {});
+        fs.rmSync(dataDirFor(userId), { recursive: true, force: true });
+    }
+
     async function connect(userId, settings) {
-        const dataDir = path.join(dataRoot, userId);
+        const dataDir = dataDirFor(userId);
         fs.mkdirSync(dataDir, { recursive: true });
         try {
             await api.init({
@@ -46,6 +57,7 @@ export function createActualRunner({ dataRoot, api = actual }) {
                 verbose: Boolean(process.env.DEBUG),
             });
         } catch (e) {
+            fs.rmSync(dataDir, { recursive: true, force: true });
             throw new ActualError(`Could not connect to the Actual server: ${e.message}`, { cause: e });
         }
     }
@@ -58,7 +70,7 @@ export function createActualRunner({ dataRoot, api = actual }) {
                 try {
                     return budgetChoices(await api.getBudgets());
                 } finally {
-                    await api.shutdown().catch(() => {});
+                    await disconnect(userId);
                 }
             });
         },
@@ -87,7 +99,7 @@ export function createActualRunner({ dataRoot, api = actual }) {
                     await api.sync();
                     return result;
                 } finally {
-                    await api.shutdown().catch(() => {});
+                    await disconnect(userId);
                 }
             });
         },

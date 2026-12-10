@@ -17,17 +17,20 @@ function setup(data) {
     let now = T0;
     const calls = [];
     const running = new Set();
+    const locked = new Set();
     const service = {
         isRunning: (id) => running.has(id),
+        isUnlocked: (id) => !locked.has(id),
         async importNow(userId, opts) {
             calls.push({ userId, opts, at: now });
             return { ok: true, errors: [] };
         },
     };
     const db = { read: () => structuredClone({ users: [], data }) };
-    const log = { log() {}, error() {} };
+    const logs = [];
+    const log = { log: (m) => logs.push(m), error() {} };
     const scheduler = createScheduler({ db, service, clock: () => new Date(now), log });
-    return { scheduler, calls, running, advance: (ms) => (now += ms) };
+    return { scheduler, calls, running, locked, advance: (ms) => (now += ms), logs };
 }
 
 test("users who are set up and have never synced are due right away", () => {
@@ -66,6 +69,7 @@ test("tick runs scheduled imports one user at a time and survives failures", asy
     let maxActive = 0;
     const service = {
         isRunning: () => false,
+        isUnlocked: () => true,
         async importNow(userId, opts) {
             active++;
             maxActive = Math.max(maxActive, active);
@@ -94,6 +98,7 @@ test("a user whose import fails without being recorded waits a full interval bef
     let calls = 0;
     const service = {
         isRunning: () => false,
+        isUnlocked: () => true,
         async importNow() {
             calls++;
             throw new Error("db write failed");
@@ -108,4 +113,14 @@ test("a user whose import fails without being recorded waits a full interval bef
     now += 60 * MIN;
     await scheduler.tick();
     assert.equal(calls, 2);
+});
+
+test("users whose credentials are locked (after a restart) are skipped, with one log line", () => {
+    const { scheduler, locked, logs } = setup({ u: readyUser() });
+    locked.add("u");
+    assert.deepEqual(scheduler.dueUsers(), []);
+    assert.deepEqual(scheduler.dueUsers(), []);
+    assert.equal(logs.filter((l) => /paused until you log in/.test(l)).length, 1);
+    locked.delete("u");
+    assert.deepEqual(scheduler.dueUsers(), ["u"]);
 });

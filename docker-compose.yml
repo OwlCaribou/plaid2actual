@@ -1,17 +1,11 @@
 services:
   plaid2actual:
     image: owlcaribou/plaid2actual:latest
-    environment:
-      # Required
-      # Encrypts the Plaid and Actual credentials stored in /config and signs logins. Generate one with:
-      #   openssl rand -hex 32
-      # Keep it safe and don't change it: without it, stored credentials can't be read and must be re-entered.
-      - SECRET_KEY=
     ports:
       # The web UI. To use another host port, change the first number only, e.g. "127.0.0.1:8080:3000"
       - "127.0.0.1:3000:3000"
     volumes:
-      # Your account, settings, linked banks and sync state (secrets are encrypted). Keep it private.
+      # Your account, settings, linked banks and sync state. Credentials are encrypted with your password.
       - ./config:/config
     restart: unless-stopped
     security_opt:
