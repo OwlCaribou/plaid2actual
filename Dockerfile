@@ -13,11 +13,11 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
-COPY package.json index.js cli.js config.js actual.js plaid.js docker-entrypoint.sh ./
+COPY package.json *.js ./
 COPY public ./public
-RUN chmod +x docker-entrypoint.sh && mkdir -p /config
+RUN mkdir -p /config
 
 VOLUME /config
-# Plaid Link page, only served while running `setup` or `relink`
+# Web UI
 EXPOSE 3000
-ENTRYPOINT ["/app/docker-entrypoint.sh"]
+CMD ["node", "/app/index.js"]

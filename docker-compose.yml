@@ -3,31 +3,15 @@ services:
     image: owlcaribou/plaid2actual:latest
     environment:
       # Required
-      # 'production' for real banks (including Plaid's Trial plan), or 'sandbox' to try it out with Plaid's
-      # test banks (log in with user_good / pass_good). Must match the secret below
-      - PLAID_ENV=production
-      # Plaid keys: https://dashboard.plaid.com/developers/keys
-      - PLAID_CLIENT_ID=
-      # The secret for PLAID_ENV (Plaid has a separate Production and Sandbox secret)
-      - PLAID_SECRET=
-      # Your Actual server, as reachable from this container (e.g. http://actual_server:5006 on the same Docker network)
-      - ACTUAL_SERVER_URL=
-      - ACTUAL_SERVER_PASSWORD=
-      ### Optional ###
-      # Only if your budget file uses end-to-end encryption
-      #- ACTUAL_SERVER_ENCRYPTION_PASSWORD=
-      # How often to import transactions, in minutes. Plaid checks banks for new transactions 1-4 times a day
-      #- SYNC_INTERVAL=360
-      # Comma-separated country codes of your banks
-      #- PLAID_COUNTRY_CODES=US
-      # Production bank connections your Plaid plan allows (Trial: 10), or -1 for unlimited. Used for usage warnings
-      #- PLAID_ITEM_LIMIT=10
+      # Encrypts the Plaid and Actual credentials stored in /config and signs logins. Generate one with:
+      #   openssl rand -hex 32
+      # Keep it safe and don't change it: without it, stored credentials can't be read and must be re-entered.
+      - SECRET_KEY=
     ports:
-      # Plaid Link page, only used while `setup`/`relink` runs (docker compose run --rm --service-ports plaid2actual setup).
-      # To use another host port, change the first number only, e.g. "127.0.0.1:8080:3000"
+      # The web UI. To use another host port, change the first number only, e.g. "127.0.0.1:8080:3000"
       - "127.0.0.1:3000:3000"
     volumes:
-      # Linked banks, account mappings, chosen budget and sync state. Contains Plaid access tokens: keep it private.
+      # Your account, settings, linked banks and sync state (secrets are encrypted). Keep it private.
       - ./config:/config
     restart: unless-stopped
     security_opt:

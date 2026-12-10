@@ -16,7 +16,6 @@ on:
       - 'package-lock.json'
       - 'public/**'
       - 'Dockerfile'
-      - 'docker-entrypoint.sh'
       - '.github/workflows/tests.yml'
   pull_request:
     paths:
@@ -25,7 +24,6 @@ on:
       - 'package-lock.json'
       - 'public/**'
       - 'Dockerfile'
-      - 'docker-entrypoint.sh'
       - '.github/workflows/tests.yml'
 
 jobs:
