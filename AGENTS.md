@@ -70,7 +70,7 @@ Keep these in sync with any parameter changes:
 
 - `docker-compose.yml` (documents required and optional env vars)
 - The **Parameters** table in `README.md` (the only other place variables are documented)
-- Startup configuration problems (the config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app; there are no user environment variables besides `TZ` and `DEBUG`.
+- Startup configuration problems (the config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app; there are no user environment variables besides `DEBUG`.
 - New files needed at runtime must be added to the `Dockerfile` `COPY` and the `.dockerignore` allowlist.
 
 plaid2actual only supports running in Docker. `PLAID2ACTUAL_CONFIG_DIR` is set to `/config` by the `Dockerfile`, and the app refuses to start without it. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`. Tests set it to a temp dir. Don't add ways to run the app outside the container (env files, configurable ports). Keep environment variables to a minimum; settings belong in the app.
@@ -80,8 +80,8 @@ There is no migration path from the original actualplaid (old config files, `dev
 ## CI / release
 
 - `.github/workflows/tests.yml`: runs `npm test` on pushes and PRs that change critical files. Can also be run manually.
-- `.github/workflows/build.yml`: run manually, with a `branch` input (default `main`). Runs the tests on that branch, then builds and pushes it as `owlcaribou/plaid2actual:dev` (amd64 + arm64).
-- `.github/workflows/integration.yml`: end-to-end tests (`npm run test:integration`, `test/integration/`) against Plaid's Sandbox and a throwaway Actual server started in the job. Runs on pushes to `main` and manually; never on pull requests or a schedule (each run waits for a required reviewer). Plaid keys are the `PLAID_CLIENT_ID` and `PLAID_CLIENT_SECRET` secrets of the `sandbox` environment, which is restricted to `main`. Never print secrets, access tokens or raw Plaid errors in these tests (use `describeError`), and never add `pull_request_target` or a pull_request trigger to this workflow.
+- `.github/workflows/build.yml`: run manually, with a `branch` input (default `main`). Runs the unit tests, then the Sandbox integration tests (which wait for the `sandbox` environment's reviewer), and only if both pass builds and pushes that branch as `owlcaribou/plaid2actual:dev` (amd64 + arm64).
+- `.github/workflows/integration.yml`: end-to-end tests (`npm run test:integration`, `test/integration/`) against Plaid's Sandbox and a throwaway Actual server started in the job. Runs on pushes to `main`, manually, and as a required step of `build.yml`; never on pull requests or a schedule (each run waits for a required reviewer). Plaid keys are the `PLAID_CLIENT_ID` and `PLAID_CLIENT_SECRET` secrets of the `sandbox` environment, which is restricted to `main`. Never print secrets, access tokens or raw Plaid errors in these tests (use `describeError`), and never add `pull_request_target` or a pull_request trigger to this workflow.
 - `.github/workflows/promote-latest.yml`: promotes `dev` to `latest` and cuts a GitHub release, with notes built by `.github/scripts/release-notes.sh`.
 
 Release notes list one line per commit on `main` (or the PR title for merged PRs), so:

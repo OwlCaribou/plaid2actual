@@ -14,8 +14,16 @@ jobs:
     with:
       ref: ${{ inputs.branch }}
 
-  build-and-push:
+  # End-to-end tests against Plaid Sandbox and a real Actual server. They use the sandbox environment, so they
+  # wait for its required reviewer's approval, and the image is only pushed if they pass.
+  integration:
     needs: tests
+    uses: ./.github/workflows/integration.yml
+    with:
+      ref: ${{ inputs.branch }}
+
+  build-and-push:
+    needs: [tests, integration]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1

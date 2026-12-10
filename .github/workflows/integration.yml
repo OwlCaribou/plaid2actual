@@ -9,6 +9,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Also run before every Docker build (build.yml), which only pushes an image if these pass.
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch or ref to test. Defaults to the ref that triggered the workflow
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -25,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Set up Node.js
