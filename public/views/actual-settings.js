@@ -1,0 +1,116 @@
+/** Actual settings: server connection, then the budget to import into. */
+import { h, mount } from "../lib/dom.js";
+import { api } from "../lib/api.js";
+import { pageHeader, section, card, field, errorSlot, busy, toast, callout, confirmDialog, loading } from "../lib/ui.js";
+
+export async function render(ctx) {
+    const s = await api("GET", "/api/settings/actual");
+
+    return h("div", { style: "display:grid;gap:var(--s6)" },
+        pageHeader("Actual settings", "The Actual Budget server and budget that transactions are imported into."),
+        section("Server", null, card(serverForm(ctx, s))),
+        section("Budget", "Imports go into one budget on your server.", card(s.serverUrl && s.hasPassword ? budgetPicker(ctx, s) : h("p", { class: "muted" }, "Save your server details first."))));
+}
+
+function serverForm(ctx, s) {
+    const error = errorSlot();
+    const url = h("input", { type: "url", value: s.serverUrl, placeholder: "http://actual_server:5006", autocomplete: "off", spellcheck: "false" });
+    const password = h("input", { type: "password", autocomplete: "new-password", placeholder: s.hasPassword ? "Saved. Leave blank to keep it." : "" });
+    const e2e = h("input", { type: "password", autocomplete: "new-password", placeholder: s.hasEncryptionPassword ? "Saved. Leave blank to keep it." : "Only if your budget is end-to-end encrypted" });
+    const clearE2e = s.hasEncryptionPassword && h("input", { type: "checkbox", id: "actual-e2e-clear" });
+
+    const save = h("button", { class: "btn btn--primary", type: "submit" }, "Save server");
+    const form = h("form", { class: "form" },
+        field({ id: "actual-url", label: "Server URL", hint: "As reachable from the plaid2actual container. On the same Docker network, use the service name, e.g. http://actual_server:5006.", control: url }),
+        field({ id: "actual-password", label: "Server password", hint: "The password you log in to Actual with. Stored encrypted.", control: password }),
+        field({ id: "actual-e2e", label: "End-to-end encryption password", hint: "Leave empty unless you turned on end-to-end encryption in Actual.", control: e2e }),
+        clearE2e && h("label", { class: "check", for: "actual-e2e-clear" }, clearE2e, h("span", {}, "Remove the saved encryption password")),
+        error.el,
+        h("div", { class: "form__actions" }, save));
+
+    form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        error.clear();
+        const newServer = s.serverUrl && s.budgetId && url.value.trim().replace(/\/+$/, "") !== s.serverUrl;
+        if (newServer) {
+            const ok = await confirmDialog({
+                title: "Switch Actual server?",
+                body: h("p", {}, "A different server has different budgets. Your account mappings will be cleared, and the next import brings each bank's full history into the budget you choose."),
+                confirmLabel: "Switch server",
+            });
+            if (!ok) return;
+        }
+        await busy(save, "Saving…", async () => {
+            try {
+                await api("PUT", "/api/settings/actual", {
+                    serverUrl: url.value,
+                    password: password.value,
+                    encryptionPassword: e2e.value,
+                    clearEncryptionPassword: clearE2e?.checked ?? false,
+                });
+                toast("Actual server saved.");
+                ctx.rerender();
+            } catch (err) {
+                error.show(err.message);
+            }
+        });
+    });
+    return form;
+}
+
+function budgetPicker(ctx, s) {
+    const wrap = h("div", { style: "display:grid;gap:var(--s4)" });
+    const error = errorSlot();
+
+    const current = s.budgetId
+        ? h("p", {}, "Importing into ", h("strong", {}, s.budgetName || s.budgetId), ".")
+        : callout("info", h("p", {}, "Choose the budget to import into."));
+
+    async function load() {
+        mount(wrap, current, loading("Connecting to your Actual server…"));
+        let budgets;
+        try {
+            budgets = await api("GET", "/api/actual/budgets");
+        } catch (err) {
+            mount(wrap, current, callout("danger", h("p", {}, err.message), h("button", { class: "btn btn--secondary", type: "button", onClick: load }, "Try again")));
+            return;
+        }
+        if (!ctx.isCurrent()) return;
+        if (!budgets.length) {
+            mount(wrap, current, callout("warn", h("p", {}, "This server has no budgets yet. Create one in Actual, then try again.")), h("button", { class: "btn btn--secondary", type: "button", onClick: load }, "Try again"));
+            return;
+        }
+        const select = h("select", {}, budgets.map((b) => h("option", { value: b.value, selected: b.value === s.budgetId }, b.name)));
+        const save = h("button", { class: "btn btn--primary", type: "submit" }, "Use this budget");
+        const form = h("form", { class: "form" },
+            callout("ok", h("p", {}, "Connected to your Actual server.")),
+            field({ id: "actual-budget", label: "Budget", control: select }),
+            error.el,
+            h("div", { class: "form__actions" }, save));
+        form.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            error.clear();
+            if (s.budgetId && select.value !== s.budgetId) {
+                const ok = await confirmDialog({
+                    title: "Switch budget?",
+                    body: h("p", {}, "Your account mappings will be cleared, and the next import brings each bank's full history into the new budget."),
+                    confirmLabel: "Switch budget",
+                });
+                if (!ok) return;
+            }
+            await busy(save, "Saving…", async () => {
+                try {
+                    const res = await api("PUT", "/api/settings/actual/budget", { budgetId: select.value });
+                    toast(`Importing into ${res.budgetName}.`);
+                    ctx.rerender();
+                } catch (err) {
+                    error.show(err.message);
+                }
+            });
+        });
+        mount(wrap, current, form);
+    }
+
+    load();
+    return wrap;
+}

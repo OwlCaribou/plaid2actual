@@ -1,0 +1,721 @@
+import crypto from "node:crypto";
+import { createPlaidClient, syncItemTransactions, describeError, plaidErrorCode } from "./plaid.js";
+import { applyPlaidChanges, getBalance, ActualError } from "./actual.js";
+import { linkLanguage, mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, RELINK_ERROR_CODES } from "./helpers.js";
+
+/** A problem with the request or the user's setup, shown to the user as-is. */
+export class UserError extends Error {
+    name = "UserError";
+    constructor(message, status = 400) {
+        super(message);
+        this.status = status;
+    }
+}
+
+const PLAID_ENVS = ["sandbox", "production"];
+/** Days of history to request when a bank is first linked: Plaid's maximum. Imports can use `since` to trim it. */
+const DAYS_REQUESTED = 730;
+const MAX_RUNS = 20;
+export const MIN_SYNC_INTERVAL = 15;
+export const DEFAULT_SYNC_INTERVAL = 360;
+
+/** Fill in defaults for a user's record in the database (mutates and returns it). */
+export function withDefaults(user = {}) {
+    user.plaid = { env: "", clientId: "", secret: "", countryCodes: ["US"], itemLimit: 10, redirectUri: "", ...user.plaid };
+    user.actual = { serverUrl: "", password: "", encryptionPassword: "", budgetId: "", budgetName: "", ...user.actual };
+    user.sync = { intervalMinutes: DEFAULT_SYNC_INTERVAL, lastRunAt: null, ...user.sync };
+    user.envs ??= {};
+    user.runs ??= [];
+    return user;
+}
+
+/** A user's linked banks, accounts and mappings for one Plaid environment (mutates and returns it). */
+function envState(user, env) {
+    user.envs[env] = { items: {}, accounts: {}, mappings: {}, itemsCreated: [], ...user.envs[env] };
+    return user.envs[env];
+}
+
+/**
+ * A different Actual budget has different account ids, and none of the history imported so far.
+ * Clear the mappings and restart every bank's sync from the beginning (mutates `user`).
+ */
+function resetForNewBudget(user) {
+    for (const state of Object.values(user.envs)) {
+        state.mappings = {};
+        for (const item of Object.values(state.items ?? {})) item.cursor = null;
+    }
+}
+
+export const isPlaidConfigured = (user) => Boolean(user.plaid.env && user.plaid.clientId && user.plaid.secret);
+export const isActualConfigured = (user) => Boolean(user.actual.serverUrl && user.actual.password && user.actual.budgetId);
+
+/** Ready for scheduled imports: both services configured and at least one account mapped. */
+export function isReadyToSync(user) {
+    return isPlaidConfigured(user) && isActualConfigured(user) && Object.keys(envState(user, user.plaid.env).mappings).length > 0;
+}
+
+const isHttpUrl = (s) => {
+    try {
+        return ["http:", "https:"].includes(new URL(s).protocol);
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * Everything a signed-in user can do. Each method takes the user's id first.
+ *
+ * @param {{
+ *   db: Awaited<ReturnType<typeof import("./db.js").openDb>>,
+ *   keys: ReturnType<typeof import("./secrets.js").createKeyring>,
+ *   actual: ReturnType<typeof import("./actual.js").createActualRunner>,
+ *   plaidFactory?: typeof createPlaidClient,
+ *   clock?: () => Date,
+ * }} deps
+ */
+export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date() }) {
+    const running = new Set();
+
+    const readUser = (userId) => withDefaults(structuredClone(db.read().data[userId]));
+    const updateUser = (userId, fn) =>
+        db.update((draft) => {
+            draft.data[userId] = withDefaults(draft.data[userId]);
+            return fn(draft.data[userId]);
+        });
+
+    /** The user's unlocked cipher. Stored secrets can only be read after the user has logged in since the last restart. */
+    function keyFor(userId) {
+        const cipher = keys.get(userId);
+        if (!cipher) throw new UserError("Log in to unlock your saved credentials.", 423);
+        return cipher;
+    }
+
+    function plaidFor(user, cipher) {
+        if (!isPlaidConfigured(user)) throw new UserError("Set up your Plaid settings first.");
+        return plaidFactory({ env: user.plaid.env, clientId: user.plaid.clientId, secret: cipher.decrypt(user.plaid.secret) });
+    }
+
+    function actualCreds(user, cipher, { needBudget = true } = {}) {
+        if (!user.actual.serverUrl || !user.actual.password) throw new UserError("Set up your Actual settings first.");
+        if (needBudget && !user.actual.budgetId) throw new UserError("Choose an Actual budget first.");
+        return {
+            serverUrl: user.actual.serverUrl,
+            password: cipher.decrypt(user.actual.password),
+            encryptionPassword: cipher.decrypt(user.actual.encryptionPassword),
+            budgetId: user.actual.budgetId,
+        };
+    }
+
+    /** Turn Plaid/Actual failures into UserErrors with a readable message. */
+    function external(e, env) {
+        if (e instanceof UserError) return e;
+        if (e instanceof ActualError) return new UserError(e.message, 502);
+        if (plaidErrorCode(e)) return new UserError(describeError(e, env), 502);
+        return e;
+    }
+
+    // --- Settings -------------------------------------------------------------------------------
+
+    function getPlaidSettings(userId) {
+        const { plaid } = readUser(userId);
+        return {
+            env: plaid.env,
+            clientId: plaid.clientId,
+            hasSecret: Boolean(plaid.secret),
+            countryCodes: plaid.countryCodes,
+            itemLimit: plaid.itemLimit,
+            redirectUri: plaid.redirectUri,
+        };
+    }
+
+    async function updatePlaidSettings(userId, input = {}) {
+        const cipher = keyFor(userId);
+        const env = String(input.env ?? "").trim().toLowerCase();
+        if (!PLAID_ENVS.includes(env)) throw new UserError("Environment must be Sandbox or Production.");
+        const clientId = String(input.clientId ?? "").trim();
+        if (!clientId) throw new UserError("Client ID is required.");
+        const countryCodes = (Array.isArray(input.countryCodes) ? input.countryCodes : String(input.countryCodes ?? "US").split(","))
+            .map((c) => String(c).trim().toUpperCase())
+            .filter(Boolean);
+        if (!countryCodes.length || countryCodes.some((c) => !/^[A-Z]{2}$/.test(c))) {
+            throw new UserError("Country codes must be two-letter codes, e.g. US, CA.");
+        }
+        const itemLimit = Number(input.itemLimit ?? 10);
+        if (!Number.isInteger(itemLimit) || (itemLimit < 1 && itemLimit !== -1)) {
+            throw new UserError("Connection limit must be a positive whole number, or -1 for unlimited.");
+        }
+        const redirectUri = String(input.redirectUri ?? "").trim();
+        if (redirectUri && !redirectUri.startsWith("https://")) throw new UserError("Redirect URI must start with https://.");
+
+        await updateUser(userId, (user) => {
+            const secret = String(input.secret ?? "");
+            if (!secret && !user.plaid.secret) throw new UserError("Secret is required.");
+            // Plaid has a separate secret per environment, so switching needs the other one.
+            if (!secret && env !== user.plaid.env) {
+                throw new UserError(`Enter your ${env === "production" ? "Production" : "Sandbox"} secret: each environment has its own.`);
+            }
+            user.plaid = {
+                env,
+                clientId,
+                // Write-only: an empty field keeps the stored secret.
+                secret: secret ? cipher.encrypt(secret) : user.plaid.secret,
+                countryCodes,
+                itemLimit,
+                redirectUri,
+            };
+        });
+        return getPlaidSettings(userId);
+    }
+
+    function getActualSettings(userId) {
+        const { actual: a } = readUser(userId);
+        return {
+            serverUrl: a.serverUrl,
+            hasPassword: Boolean(a.password),
+            hasEncryptionPassword: Boolean(a.encryptionPassword),
+            budgetId: a.budgetId,
+            budgetName: a.budgetName,
+        };
+    }
+
+    async function updateActualSettings(userId, input = {}) {
+        const cipher = keyFor(userId);
+        const serverUrl = String(input.serverUrl ?? "").trim().replace(/\/+$/, "");
+        if (!isHttpUrl(serverUrl)) throw new UserError("Server URL must be an http:// or https:// address.");
+
+        await updateUser(userId, (user) => {
+            const password = String(input.password ?? "");
+            if (!password && !user.actual.password) throw new UserError("Server password is required.");
+            const encryptionPassword = String(input.encryptionPassword ?? "");
+            const serverChanged = serverUrl !== user.actual.serverUrl;
+            if (serverChanged && user.actual.budgetId) resetForNewBudget(user);
+            user.actual = {
+                serverUrl,
+                // Write-only: an empty field keeps the stored value.
+                password: password ? cipher.encrypt(password) : user.actual.password,
+                encryptionPassword: input.clearEncryptionPassword
+                    ? ""
+                    : encryptionPassword ? cipher.encrypt(encryptionPassword) : user.actual.encryptionPassword,
+                // A different server has different budgets.
+                budgetId: serverChanged ? "" : String(input.budgetId ?? user.actual.budgetId),
+                budgetName: serverChanged ? "" : String(input.budgetName ?? user.actual.budgetName),
+            };
+        });
+        return getActualSettings(userId);
+    }
+
+    async function listBudgets(userId) {
+        const cipher = keyFor(userId);
+        const user = readUser(userId);
+        try {
+            return await actual.listBudgets(userId, actualCreds(user, cipher, { needBudget: false }));
+        } catch (e) {
+            throw external(e);
+        }
+    }
+
+    async function selectBudget(userId, budgetId) {
+        const budgets = await listBudgets(userId);
+        const budget = budgets.find((b) => b.value === budgetId);
+        if (!budget) throw new UserError("That budget isn't on your Actual server.");
+        await updateUser(userId, (user) => {
+            if (user.actual.budgetId && user.actual.budgetId !== budget.value) resetForNewBudget(user);
+            user.actual.budgetId = budget.value;
+            user.actual.budgetName = budget.name;
+        });
+        return getActualSettings(userId);
+    }
+
+    function getSyncSettings(userId) {
+        return { intervalMinutes: readUser(userId).sync.intervalMinutes };
+    }
+
+    async function updateSyncSettings(userId, input = {}) {
+        const intervalMinutes = Number(input.intervalMinutes);
+        if (!Number.isInteger(intervalMinutes) || intervalMinutes < MIN_SYNC_INTERVAL) {
+            throw new UserError(`Sync interval must be a whole number of minutes, at least ${MIN_SYNC_INTERVAL}.`);
+        }
+        await updateUser(userId, (user) => {
+            user.sync.intervalMinutes = intervalMinutes;
+        });
+        return getSyncSettings(userId);
+    }
+
+    // --- Banks ----------------------------------------------------------------------------------
+
+    function usageFor(user, state) {
+        return user.plaid.env === "production" ? itemUsage(state.itemsCreated.length, user.plaid.itemLimit) : null;
+    }
+
+    function listBanks(userId) {
+        const user = readUser(userId);
+        const env = user.plaid.env;
+        if (!env) return { env, usage: null, banks: [] };
+        const state = envState(user, env);
+        const mappedTo = Object.fromEntries(Object.entries(state.mappings).map(([actualId, m]) => [m.plaidAccountId, actualId]));
+        return {
+            env,
+            usage: usageFor(user, state),
+            banks: Object.entries(state.items).map(([itemId, item]) => ({
+                itemId,
+                bank: item.bank,
+                linkedAt: item.linkedAt,
+                lastError: item.lastError,
+                needsRelink: RELINK_ERROR_CODES.has(item.lastError?.code),
+                accountsFetched: item.accountsFetched !== false,
+                accounts: Object.entries(state.accounts)
+                    .filter(([, a]) => a.itemId === itemId)
+                    .map(([id, a]) => ({ id, name: a.name, mask: a.mask, type: a.type, subtype: a.subtype, mappedTo: mappedTo[id] ?? null })),
+            })),
+        };
+    }
+
+    /**
+     * A Plaid Link token. "new" links another bank (a new Item); "update" re-authenticates an existing one
+     * without using another connection.
+     */
+    async function linkToken(userId, { mode = "new", itemId, languages } = {}) {
+        const cipher = keyFor(userId);
+        const user = readUser(userId);
+        const plaid = plaidFor(user, cipher);
+        const state = envState(user, user.plaid.env);
+        const request = {
+            user: { client_user_id: userId },
+            client_name: "plaid2actual",
+            country_codes: user.plaid.countryCodes,
+            language: linkLanguage(languages),
+            ...(user.plaid.redirectUri ? { redirect_uri: user.plaid.redirectUri } : {}),
+        };
+        if (mode === "update") {
+            const item = state.items[itemId];
+            if (!item) throw new UserError("That bank isn't linked.", 404);
+            request.access_token = cipher.decrypt(item.token);
+        } else if (mode === "new") {
+            request.products = ["transactions"];
+            request.transactions = { days_requested: DAYS_REQUESTED };
+        } else {
+            throw new UserError('Mode must be "new" or "update".');
+        }
+        try {
+            const { link_token } = await plaid.link.createToken(request);
+            return { linkToken: link_token };
+        } catch (e) {
+            throw external(e, user.plaid.env);
+        }
+    }
+
+    /**
+     * Fetch a linked bank's accounts (and its name) from Plaid and store them. Accounts that disappeared are
+     * removed along with their mappings.
+     */
+    async function refreshItemAccounts(userId, itemId, { clearError = false } = {}) {
+        const cipher = keyFor(userId);
+        const user = readUser(userId);
+        const plaid = plaidFor(user, cipher);
+        const env = user.plaid.env;
+        const stored = envState(user, env).items[itemId];
+        if (!stored) throw new UserError("That bank isn't linked.", 404);
+
+        let accounts;
+        let item;
+        try {
+            ({ accounts, item } = await plaid.accounts.get({ access_token: cipher.decrypt(stored.token) }));
+        } catch (e) {
+            throw external(e, env);
+        }
+        let bank = item.institution_name || stored.bank;
+        if (!item.institution_name && item.institution_id) {
+            try {
+                const { institution } = await plaid.institutions.getById({ institution_id: item.institution_id, country_codes: user.plaid.countryCodes });
+                bank = institution.name;
+            } catch {
+                // The name is cosmetic; keep what we have.
+            }
+        }
+
+        await updateUser(userId, (u) => {
+            const s = envState(u, env);
+            const it = s.items[itemId];
+            if (!it) return;
+            it.bank = bank;
+            it.institutionId = item.institution_id ?? it.institutionId;
+            it.accountsFetched = true;
+            if (clearError) it.lastError = null;
+            const current = new Set(accounts.map((a) => a.account_id));
+            for (const [accountId, a] of Object.entries(s.accounts)) {
+                if (a.itemId !== itemId || current.has(accountId)) continue;
+                delete s.accounts[accountId];
+                for (const [actualId, m] of Object.entries(s.mappings)) if (m.plaidAccountId === accountId) delete s.mappings[actualId];
+            }
+            for (const a of accounts) {
+                s.accounts[a.account_id] = { itemId, name: a.name, mask: a.mask ?? null, type: a.type, subtype: a.subtype ?? null };
+            }
+        });
+        return { bank, accounts: accounts.length };
+    }
+
+    /** Finish linking a new bank. Refuses accounts that are already linked, so a duplicate doesn't use a connection. */
+    async function exchangePublicToken(userId, { publicToken, institutionId, institutionName, accountMasks = [] } = {}) {
+        const cipher = keyFor(userId);
+        if (!publicToken || typeof publicToken !== "string") throw new UserError("publicToken is required.");
+        if (!Array.isArray(accountMasks) || accountMasks.some((m) => m != null && typeof m !== "string")) {
+            throw new UserError("accountMasks must be a list of account masks.");
+        }
+        const masks = new Set(accountMasks.filter(Boolean));
+        const user = readUser(userId);
+        const plaid = plaidFor(user, cipher);
+        const env = user.plaid.env;
+        const state = envState(user, env);
+
+        // Accounts without a mask can't be told apart, so they never count as duplicates.
+        const duplicate = Object.values(state.accounts).find(
+            (a) => a.mask && masks.has(a.mask) && state.items[a.itemId]?.institutionId === institutionId
+        );
+        if (institutionId && duplicate) {
+            return { linked: false, duplicate: true, bank: state.items[duplicate.itemId].bank };
+        }
+
+        let exchanged;
+        try {
+            exchanged = await plaid.item.exchangePublicToken({ public_token: publicToken });
+        } catch (e) {
+            throw external(e, env);
+        }
+        const { access_token, item_id } = exchanged;
+        // Save the Item and count it in one write, right away: it uses a connection from this moment on, and
+        // keeping its access token means it can still be fixed or removed if anything below fails.
+        await updateUser(userId, (u) => {
+            const s = envState(u, env);
+            if (!s.itemsCreated.includes(item_id)) s.itemsCreated.push(item_id);
+            s.items[item_id] = {
+                token: cipher.encrypt(access_token),
+                bank: (typeof institutionName === "string" && institutionName.trim()) || "Bank",
+                institutionId: typeof institutionId === "string" ? institutionId : null,
+                cursor: null,
+                lastError: null,
+                accountsFetched: false,
+                linkedAt: clock().toISOString(),
+            };
+        });
+
+        try {
+            const { bank, accounts } = await refreshItemAccounts(userId, item_id);
+            return { linked: true, itemId: item_id, bank, accounts };
+        } catch (e) {
+            const message = e instanceof UserError ? e.message : describeError(e, env);
+            await updateUser(userId, (u) => {
+                const it = envState(u, env).items[item_id];
+                if (it) it.lastError = { code: plaidErrorCode(e) ?? null, message, at: clock().toISOString() };
+            });
+            return { linked: true, itemId: item_id, bank: null, accounts: 0, warning: `The bank was linked, but its accounts couldn't be loaded yet (${message}). Try "Refresh accounts".` };
+        }
+    }
+
+    /**
+     * Called after Link update mode succeeds: the bank may now share different accounts. The bank's error is
+     * cleared only once Plaid confirms it works by returning its accounts.
+     */
+    function markRelinked(userId, itemId) {
+        return refreshItemAccounts(userId, itemId, { clearError: true });
+    }
+
+    /**
+     * Remove a bank from Plaid and stop syncing it. This does NOT free up a connection on the plan, so the
+     * caller must confirm that explicitly.
+     */
+    async function unlinkItem(userId, itemId, { confirmNoRefund } = {}) {
+        const cipher = keyFor(userId);
+        if (confirmNoRefund !== true) {
+            throw new UserError("Unlinking doesn't free up a connection. Confirm with confirmNoRefund: true to unlink anyway.");
+        }
+        const user = readUser(userId);
+        const env = user.plaid.env;
+        const item = envState(user, env).items[itemId];
+        if (!item) throw new UserError("That bank isn't linked.", 404);
+
+        let warning = null;
+        try {
+            await plaidFor(user, cipher).item.remove({ access_token: cipher.decrypt(item.token) });
+        } catch (e) {
+            // Already removed or invalid on Plaid's side: still clean up here.
+            warning = `Plaid could not remove it (${describeError(e, env)}); it was removed here anyway.`;
+        }
+
+        await updateUser(userId, (u) => {
+            const s = envState(u, env);
+            for (const [accountId, a] of Object.entries(s.accounts)) {
+                if (a.itemId !== itemId) continue;
+                delete s.accounts[accountId];
+                for (const [actualId, m] of Object.entries(s.mappings)) {
+                    if (m.plaidAccountId === accountId) delete s.mappings[actualId];
+                }
+            }
+            delete s.items[itemId];
+            // itemsCreated is deliberately kept: the Item still counts against the plan's limit.
+        });
+        return { unlinked: true, warning };
+    }
+
+    // --- Accounts & mappings ----------------------------------------------------------------------
+
+    async function listActualAccounts(userId) {
+        const cipher = keyFor(userId);
+        const user = readUser(userId);
+        try {
+            return await actual.withBudget(userId, actualCreds(user, cipher), async (api) =>
+                (await api.getAccounts())
+                    .filter((a) => !a.closed)
+                    .map((a) => ({ id: a.id, name: a.name, offbudget: Boolean(a.offbudget) }))
+            );
+        } catch (e) {
+            throw external(e);
+        }
+    }
+
+    function getMappings(userId) {
+        const user = readUser(userId);
+        if (!user.plaid.env) return {};
+        return Object.fromEntries(
+            Object.entries(envState(user, user.plaid.env).mappings).map(([actualId, m]) => [actualId, m.plaidAccountId])
+        );
+    }
+
+    /** Replace all mappings: `{ [actualAccountId]: plaidAccountId | null }`. Each Plaid account maps to one Actual account at most. */
+    async function setMappings(userId, mappings = {}) {
+        if (typeof mappings !== "object" || Array.isArray(mappings) || mappings === null) {
+            throw new UserError("Mappings must be an object of Actual account id → Plaid account id.");
+        }
+        await updateUser(userId, (user) => {
+            if (!user.plaid.env) throw new UserError("Set up your Plaid settings first.");
+            const state = envState(user, user.plaid.env);
+            const next = {};
+            const used = new Set();
+            for (const [actualId, plaidAccountId] of Object.entries(mappings)) {
+                if (!plaidAccountId) continue;
+                if (!state.accounts[plaidAccountId]) throw new UserError("Unknown Plaid account in mappings.");
+                if (used.has(plaidAccountId)) throw new UserError("Each bank account can only be mapped to one Actual account.");
+                used.add(plaidAccountId);
+                next[actualId] = { plaidAccountId };
+            }
+            state.mappings = next;
+        });
+        return getMappings(userId);
+    }
+
+    // --- Import & balances ------------------------------------------------------------------------
+
+    /**
+     * Import transactions for the user's mapped accounts.
+     * Cursors only advance (and errors only clear) once Actual has synced, so a failed run is retried from the same point.
+     *
+     * @param {{since?: string, actualAccountId?: string, trigger?: "manual" | "schedule"}} opts
+     */
+    async function importNow(userId, { since, actualAccountId, trigger = "manual" } = {}) {
+        if (since && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new UserError("since must be a date (yyyy-MM-dd).");
+        if (running.has(userId)) throw new UserError("An import is already running.", 409);
+        running.add(userId);
+        try {
+            return await runImport(userId, { since, actualAccountId, trigger });
+        } catch (e) {
+            // Setup problems (UserError) are reported to the caller. Anything else (e.g. stored secrets that can't
+            // be decrypted) is recorded as a failed run so it shows up in the app and the schedule moves on.
+            if (!(e instanceof UserError)) {
+                const at = clock().toISOString();
+                const run = { id: crypto.randomUUID(), at, trigger, env: null, since: since ?? null, ok: false, accounts: [], errors: [e.message], notes: [] };
+                await updateUser(userId, (u) => {
+                    u.runs = [run, ...u.runs].slice(0, MAX_RUNS);
+                    u.sync.lastRunAt = at;
+                }).catch(() => {});
+            }
+            throw e;
+        } finally {
+            running.delete(userId);
+        }
+    }
+
+    async function runImport(userId, { since, actualAccountId, trigger }) {
+        const cipher = keyFor(userId);
+        const user = readUser(userId);
+        const plaid = plaidFor(user, cipher);
+        const creds = actualCreds(user, cipher);
+        const env = user.plaid.env;
+        const state = envState(user, env);
+
+        let groups = [...mappingsByItem(state)];
+        if (!groups.length) throw new UserError("Map at least one account first.");
+        if (actualAccountId) {
+            // Advancing an Item's cursor consumes updates for all its accounts, so siblings are imported together.
+            groups = groups.filter(([, maps]) => maps.some((m) => m.actualId === actualAccountId));
+            if (!groups.length) throw new UserError("That Actual account isn't mapped.", 404);
+        }
+
+        const run = { id: crypto.randomUUID(), at: clock().toISOString(), trigger, env, since: since ?? null, ok: true, accounts: [], errors: [], notes: [] };
+        const itemResults = new Map(); // itemId → {updates} | {error}
+
+        for (const [itemId] of groups) {
+            const item = state.items[itemId];
+            try {
+                const updates = await syncItemTransactions(cipher.decrypt(item.token), item.cursor, plaid);
+                if (!item.cursor && !updates.added.length && updates.status === "NOT_READY") {
+                    run.notes.push(`${item.bank}: Plaid is still fetching history. Try again in a few minutes.`);
+                    continue;
+                }
+                itemResults.set(itemId, { updates });
+            } catch (e) {
+                const code = plaidErrorCode(e) ?? null;
+                itemResults.set(itemId, { error: { code, message: describeError(e, env), at: run.at } });
+                run.errors.push(`${item.bank}: ${describeError(e, env)}`);
+            }
+        }
+
+        const okItems = new Set();
+        const toApply = groups.filter(([itemId]) => itemResults.get(itemId)?.updates);
+        if (toApply.length) {
+            try {
+                await actual.withBudget(userId, creds, async (api) => {
+                    const names = Object.fromEntries((await api.getAccounts()).map((a) => [a.id, a.name]));
+                    for (const [itemId, maps] of toApply) {
+                        const { updates } = itemResults.get(itemId);
+                        let itemOk = true;
+                        for (const { actualId, plaidAccountId } of maps) {
+                            const name = names[actualId] ?? actualId;
+                            try {
+                                const result = await applyPlaidChanges(api, actualId, state.items[itemId].bank, changesForAccount(updates, plaidAccountId), { since });
+                                run.accounts.push({ actualAccountId: actualId, name, added: result.added, updated: result.updated, removed: result.removed, skipped: result.skippedBeforeSince });
+                                for (const err of result.errors) run.errors.push(`${name}: ${err.message}`);
+                                // Don't advance past transactions Actual rejected; re-importing is safe (deduped by id).
+                                if (result.errors.length) itemOk = false;
+                            } catch (e) {
+                                itemOk = false;
+                                run.errors.push(`${name}: ${describeError(e, env)}`);
+                            }
+                        }
+                        if (itemOk) okItems.add(itemId);
+                    }
+                });
+            } catch (e) {
+                okItems.clear();
+                run.errors.push(external(e).message);
+            }
+        }
+        run.ok = run.errors.length === 0;
+
+        await updateUser(userId, (u) => {
+            const s = envState(u, env);
+            for (const [itemId, result] of itemResults) {
+                const item = s.items[itemId];
+                if (!item) continue; // unlinked meanwhile
+                if (result.error) item.lastError = result.error;
+                else if (okItems.has(itemId)) {
+                    item.cursor = result.updates.nextCursor;
+                    item.lastError = null;
+                }
+            }
+            u.runs = [run, ...u.runs].slice(0, MAX_RUNS);
+            u.sync.lastRunAt = run.at;
+        });
+        return run;
+    }
+
+    /** Compare Actual balances with the balances Plaid reports (free, cached /accounts/get, so they may lag). */
+    async function checkBalances(userId) {
+        const cipher = keyFor(userId);
+        const user = readUser(userId);
+        const plaid = plaidFor(user, cipher);
+        const creds = actualCreds(user, cipher);
+        const env = user.plaid.env;
+        const state = envState(user, env);
+
+        const plaidAccounts = new Map(); // itemId → accounts | Error
+        for (const [itemId, maps] of mappingsByItem(state)) {
+            if (!maps.length) continue;
+            try {
+                plaidAccounts.set(itemId, (await plaid.accounts.get({ access_token: cipher.decrypt(state.items[itemId].token) })).accounts);
+            } catch (e) {
+                plaidAccounts.set(itemId, new Error(describeError(e, env)));
+            }
+        }
+
+        try {
+            return await actual.withBudget(userId, creds, async (api) => {
+                const names = Object.fromEntries((await api.getAccounts()).map((a) => [a.id, a.name]));
+                const rows = [];
+                for (const [actualId, { plaidAccountId }] of Object.entries(state.mappings)) {
+                    const account = state.accounts[plaidAccountId];
+                    if (!account) continue;
+                    const row = { actualAccountId: actualId, name: names[actualId] ?? actualId, bank: state.items[account.itemId]?.bank, actual: null, plaid: null, diff: null, match: false, error: null };
+                    const fetched = plaidAccounts.get(account.itemId);
+                    try {
+                        row.actual = await getBalance(api, actualId);
+                        if (fetched instanceof Error) throw fetched;
+                        row.plaid = plaidBalanceForActual(fetched?.find((a) => a.account_id === plaidAccountId));
+                        if (row.plaid != null) {
+                            row.diff = Math.round((row.actual - row.plaid) * 100) / 100;
+                            row.match = Math.abs(row.diff) < 0.005;
+                        }
+                    } catch (e) {
+                        row.error = e.message;
+                    }
+                    rows.push(row);
+                }
+                return rows;
+            });
+        } catch (e) {
+            throw external(e);
+        }
+    }
+
+    function listRuns(userId) {
+        return readUser(userId).runs;
+    }
+
+    /** Summary for the overview page. */
+    function status(userId) {
+        const user = readUser(userId);
+        const env = user.plaid.env;
+        const state = env ? envState(user, env) : { items: {}, mappings: {}, itemsCreated: [] };
+        const lastRunAt = user.sync.lastRunAt;
+        return {
+            env,
+            plaidConfigured: isPlaidConfigured(user),
+            actualConfigured: isActualConfigured(user),
+            banks: Object.keys(state.items).length,
+            mappings: Object.keys(state.mappings).length,
+            usage: env ? usageFor(user, state) : null,
+            needsRelink: Object.entries(state.items)
+                .filter(([, i]) => RELINK_ERROR_CODES.has(i.lastError?.code))
+                .map(([itemId, i]) => ({ itemId, bank: i.bank })),
+            lastRun: user.runs[0] ?? null,
+            nextRunAt: isReadyToSync(user)
+                ? new Date((lastRunAt ? Date.parse(lastRunAt) : clock().getTime()) + (lastRunAt ? user.sync.intervalMinutes * 60_000 : 0)).toISOString()
+                : null,
+            running: running.has(userId),
+        };
+    }
+
+    return {
+        getPlaidSettings,
+        updatePlaidSettings,
+        getActualSettings,
+        updateActualSettings,
+        listBudgets,
+        selectBudget,
+        getSyncSettings,
+        updateSyncSettings,
+        listBanks,
+        linkToken,
+        exchangePublicToken,
+        markRelinked,
+        refreshItemAccounts,
+        unlinkItem,
+        listActualAccounts,
+        getMappings,
+        setMappings,
+        importNow,
+        checkBalances,
+        listRuns,
+        status,
+        isRunning: (userId) => running.has(userId),
+        isUnlocked: (userId) => keys.has(userId),
+    };
+}

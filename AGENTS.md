@@ -1,0 +1,90 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in this repository.
+
+## Project overview
+
+plaid2actual imports bank transactions from Plaid into Actual Budget. It targets Plaid's Trial plan (10 production Items), but works with any plan. It is a web app (one password-protected account) that also runs scheduled imports.
+
+- `index.js`: entry point. Wires everything together, serves on port 3000 and starts the scheduler.
+- `server.js`: Fastify app (`buildApp`): the JSON API under `/api`, sessions and the static UI in `public/`.
+- `auth.js`: signed-cookie sessions and login throttling.
+- `service.js`: everything a signed-in user can do (settings, link/relink/unlink, mappings, import, balance check). Reads and writes the db.
+- `scheduler.js`: runs each user's import every `sync.intervalMinutes`.
+- `db.js`: the database: one JSON file (`/config/db.json`), serialized atomic writes.
+- `secrets.js`: AES-GCM encryption of stored secrets with a per-user data key, wrapped with a key derived from the user's password (scrypt). The in-memory keyring holds unlocked keys.
+- `plaid.js`: Plaid client per user and the `/transactions/sync` loop.
+- `actual.js`: the Actual runner (global queue) and Plaid → Actual transaction mapping/reconciliation.
+- `helpers.js`: pure helpers.
+- `config.js`: config dir and port.
+- `public/`: the web UI. No build step: `index.html`, `app.js` (session check, sidebar, hash router), `lib/` (DOM helper, API client, formatting, shared UI, Plaid Link) and one module per page in `views/`.
+- `test/`: `node:test` suite.
+- `Dockerfile` / `docker-compose.yml`: container image and example deployment.
+
+## Checklist for every change
+
+### Tests
+
+- Run the suite before and after changes: `npm ci && npm test`
+- Add or update tests in `test/` for any behavior change or bug fix.
+- Prefer table-driven loops over near-identical tests when cases differ only in inputs and expected output (see `test/config.test.js`).
+- `test/actual.test.js` runs against a real, throwaway local Actual budget. Use it for anything that touches reconciliation instead of mocking the Actual API.
+- API tests use `fastify.inject` with a fake Plaid client and a real local Actual budget behind a fake runner (see `test/server.test.js`). Tests must never hit the network or real config.
+
+### Plaid usage
+
+- Every new access token permanently counts against the Trial plan's Item limit, and `/item/remove` does not give it back. Never add flows that create Items when an existing one could be reused. Re-authentication goes through Link update mode.
+- Usage is tracked per user and environment in `itemsCreated` (recorded the moment a public token is exchanged) and compared to the user's connection limit (`-1` = unlimited). Never remove ids from `itemsCreated`, including on unlink.
+- Unlinking must keep requiring `confirmNoRefund: true` (server-side), because it doesn't free up a connection.
+- Don't call per-request billed endpoints (`/accounts/balance/get`, `/transactions/refresh`) implicitly.
+- Never log access tokens, secrets or full Plaid error objects (their request config includes the secret). Use `describeError`.
+
+### Security
+
+- All Actual API use goes through the runner in `actual.js` (`withBudget` / `listBudgets`). `@actual-app/api` is a process-wide singleton, so never call it directly from request handlers.
+- Secrets (Plaid secret, bank access tokens, Actual passwords) are stored only via the user's cipher (`keyFor(userId)` in `service.js`) and are write-only in the API: return `hasX: true`, never the value.
+- The password is the only key to stored secrets. Never store the password, a hash of it, or an unwrapped data key on disk, and never add a server-wide key that could decrypt them. After a restart, keys are locked until login; code that needs secrets must handle the locked state (423).
+- The Actual runner deletes Actual's local data (budget copy, server token, budget keys) after every session and at startup. Keep it that way: it would otherwise be readable without the password.
+- Session cookies are signed with a random per-process key, so a restart logs everyone out (which is what unlocks the keys again).
+- Every API route except session/setup/login/logout must require a session (the `sessions` test lists them; add new routes there).
+- There is one account with a password and no username, and no password reset. Don't add flows that replace the password without the current one.
+
+### UI
+
+- Build DOM with `h()` from `public/lib/dom.js`; never `innerHTML`, since bank names, account names and errors come from Plaid/Actual (`test/ui.test.js` enforces this).
+- No inline scripts: the CSP allows only same-origin scripts and Plaid Link's CDN.
+- Every color comes from the tokens at the top of `public/styles.css`, with light and dark values.
+- Plaid Link flows go through `connectBank` in `public/lib/plaid-link.js`, which also finishes OAuth redirects.
+
+### README
+
+Update `README.md` when a change affects users, in particular:
+
+- New, renamed, or removed environment variables → update the **Parameters** table.
+- Changes to installation or run instructions → update **Installation**.
+- New known caveats → update **Limitations**.
+
+### Docker
+
+Keep these in sync with any parameter changes:
+
+- `docker-compose.yml` (documents required and optional env vars)
+- The **Parameters** table in `README.md` (the only other place variables are documented)
+- Startup configuration problems (the config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app; there are no user environment variables besides `TZ` and `DEBUG`.
+- New files needed at runtime must be added to the `Dockerfile` `COPY` and the `.dockerignore` allowlist.
+
+plaid2actual only supports running in Docker. `PLAID2ACTUAL_CONFIG_DIR` is set to `/config` by the `Dockerfile`, and the app refuses to start without it. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`. Tests set it to a temp dir. Don't add ways to run the app outside the container (env files, configurable ports). Keep environment variables to a minimum; settings belong in the app.
+
+There is no migration path from the original actualplaid (old config files, `development` environment, old variable names). Don't add compatibility code for it.
+
+## CI / release
+
+- `.github/workflows/tests.yml`: runs `npm test` on pushes and PRs that change critical files. Can also be run manually.
+- `.github/workflows/build.yml`: run manually, with a `branch` input (default `main`). Runs the tests on that branch, then builds and pushes it as `owlcaribou/plaid2actual:dev` (amd64 + arm64).
+- `.github/workflows/integration.yml`: end-to-end tests (`npm run test:integration`, `test/integration/`) against Plaid's Sandbox and a throwaway Actual server started in the job. Runs on pushes to `main` and manually; never on pull requests or a schedule (each run waits for a required reviewer). Plaid keys are the `PLAID_CLIENT_ID` and `PLAID_CLIENT_SECRET` secrets of the `sandbox` environment, which is restricted to `main`. Never print secrets, access tokens or raw Plaid errors in these tests (use `describeError`), and never add `pull_request_target` or a pull_request trigger to this workflow.
+- `.github/workflows/promote-latest.yml`: promotes `dev` to `latest` and cuts a GitHub release, with notes built by `.github/scripts/release-notes.sh`.
+
+Release notes list one line per commit on `main` (or the PR title for merged PRs), so:
+
+- Write commit subjects and PR titles as user-facing changes, e.g. "Relink a bank without using another connection".
+- Add `[skip changelog]` to the commit message or PR title for internal-only changes (tests, CI, docs for agents).

@@ -1,0 +1,42 @@
+# Local test setup: plaid2actual built from this checkout, plus a fresh Actual server to import into.
+#
+#   docker compose -f docker-compose.test.yml up -d --build
+#
+# Then:
+#   1. http://localhost:5006 → set an Actual password, create a budget and an account or two.
+#   2. http://localhost:3000 → create your plaid2actual password, enter your Plaid Sandbox keys.
+#   3. Actual settings → server URL http://actual:5006 and the password from step 1, then pick the budget.
+#   4. Banks → Link a bank (user_good / pass_good), map accounts, Import now.
+#
+# Start over: docker compose -f docker-compose.test.yml down && rm -rf ./test-data
+services:
+  plaid2actual:
+    build: .
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./test-data/plaid2actual:/config
+    depends_on:
+      - actual
+    environment:
+      # Your timezone, from the IANA database, e.g. America/Chicago
+      # (https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List)
+      - TZ=
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  actual:
+    # The same version as the @actual-app/api library plaid2actual uses.
+    image: actualbudget/actual-server:26.12.0-alpine
+    ports:
+      - "127.0.0.1:5006:5006"
+    volumes:
+      - ./test-data/actual:/data
+    environment:
+      # Your timezone, from the IANA database, e.g. America/Chicago
+      # (https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List)
+      - TZ=
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true

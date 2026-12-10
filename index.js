@@ -1,44 +1,38 @@
 #!/usr/bin/env node
-const meow = require("meow");
-const actualPlaid = require("./cli.js");
-const cli = meow(
-    `
-  Usage
-    $ actualplaid <command> <flags>
+import path from "node:path";
+import { configDir, PORT, ConfigError } from "./config.js";
+import { createKeyring } from "./secrets.js";
+import { openDb } from "./db.js";
+import { createActualRunner } from "./actual.js";
+import { createService } from "./service.js";
+import { createScheduler } from "./scheduler.js";
+import { buildApp } from "./server.js";
 
-  Commands & Options
-    setup            Link bank accounts with your Actual Budget accounts via Plaid
-    ls               List currently syncing accounts
-    import           Sync bank accounts to Actual Budget
-      --account, -a  The account to import, ex: --account="My Checking"
-      --since, -s    The start date after which transactions should be imported. Defaults to beginning of current month, format: yyyy-MM-dd, ex: --since=2020-05-28
-    config           Print the location of actualplaid the config file
-    check            Compare the Actual Budger balance to the synced accounts
-    --version        Print the version of actualplaid being used
+async function main() {
+    const dir = configDir();
+    // Saved credentials are encrypted with each user's password; they're unlocked in memory at login.
+    const keys = createKeyring();
+    const db = await openDb(path.join(dir, "db.json"));
+    const actual = createActualRunner({ dataRoot: path.join(dir, "actual-data") });
+    const service = createService({ db, keys, actual });
+    const scheduler = createScheduler({ db, service });
+    const app = buildApp({ db, keys, service, logLevel: process.env.DEBUG ? "info" : "error" });
 
+    await app.listen({ port: PORT, host: "0.0.0.0" });
+    console.log(`plaid2actual is running on port ${PORT}`);
+    scheduler.start();
 
-  Options for all commands
-    --user, -u       Specify the user to load configs for 
+    const shutdown = async () => {
+        await scheduler.stop();
+        await app.close();
+        process.exit(0);
+    };
+    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
+}
 
-  Examples
-    $ actualplaid import --account="My Checking" --since="2020-05-28"
-`,
-    {
-        flags: {
-            user: {
-                alias: "u",
-                type: "string",
-            },
-            account: {
-                alias: "a",
-                type: "string",
-            },
-            since: {
-                alias: "s",
-                type: "string",
-            },
-        },
-    }
-);
-
-actualPlaid(cli.input[0], cli.flags);
+main().catch((e) => {
+    console.error(`Error: ${e.message}`);
+    // 2 = configuration problem that retrying won't fix.
+    process.exit(e instanceof ConfigError ? 2 : 1);
+});

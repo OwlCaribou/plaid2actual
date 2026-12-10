@@ -1,84 +1,77 @@
-# actualplaid
+[![Node Tests](https://github.com/OwlCaribou/plaid2actual/actions/workflows/tests.yml/badge.svg)](https://github.com/OwlCaribou/plaid2actual/actions/workflows/tests.yml)
+![Docker Pulls](https://img.shields.io/docker/pulls/owlcaribou/plaid2actual)
 
-# Deprecation of Development
-As of June 20 2024, Plaid has dropped its development api.  There is now only sandbox and production.  Production has a capped number of calls that are free.  Therefore Plaid no longer has a way to use its api for free.
+# plaid2actual
 
-## Setup
+plaid2actual imports transactions from your bank accounts into [Actual Budget](https://actualbudget.org) using the [Plaid](https://plaid.com) API.
 
--   Clone this repo!
--   Install dependencies: `npm ci`
--   Create [plaid developer account](https://dashboard.plaid.com/overview/development) and collect client id/secret keys
--   Copy `.env.sample` to `.env` and fill in the blanks
--   Open Actual Budget desktop app
--   Run `setup`: `node index.js setup`
--   Login to banks you would like to sync
--   Switch back to CLI and map to accounts in Actual Budget
--   Run `import`: `node index.js import`, this will import all transactions (from the past 2 years) to Actual
+It is a revival of [youngcw/actualplaid](https://github.com/youngcw/actualplaid). That project was deprecated in 2024, when Plaid shut down its free "development" environment. Plaid now offers a free [Trial plan](https://plaid.com/docs/account/billing/) with real production data for up to 10 bank connections, which is plenty for personal use. plaid2actual is built for that plan, and works with paid plans too.
 
-## Some things worth noting
+## How It Works
 
-The intial transaction import does not have a starting balance, so you will need to manually add that to Actual Budget.
+plaid2actual is a small web app that runs in Docker. You set it up once in your browser, and it then imports on a schedule:
 
-You need to manually create the accounts inside Actual, and then map them to the accounts you setup in Plaid.
+1. **Link**: log in to each of your banks with Plaid Link, then map each bank account to an account in Actual.
+2. **Import**: every few hours (you choose how often), plaid2actual asks Plaid's [`/transactions/sync`](https://plaid.com/docs/api/products/transactions/#transactionssync) for everything that changed since the last run and applies it to Actual:
+   - **New transactions** are imported, de-duplicated by Plaid's transaction ID, and run through your Actual rules.
+   - **Pending transactions** are imported as uncleared. When one posts, the existing Actual transaction is updated in place (new amount and date, marked cleared), so the category and notes you set are kept.
+   - **Modified** transactions are updated, and **removed** ones (e.g. a pending charge that dropped off) are deleted.
+   - The first import of a newly linked bank pulls all the history Plaid has (up to 2 years). A manual import can start from a later date instead.
+   - Sync progress is only saved after Actual has synced, so a failed run is simply retried next time.
 
-Pending transactions give an error, so you will need to wait until they are posted to import them.
+## Prerequisites
 
-Some banks require production access, and also oAuth support to be enabled. You can see this on the institution detail page, within Plaid.
+- An Actual Budget server
+- A [Plaid account](https://dashboard.plaid.com/signup) with API keys (Trial plan or higher for real banks)
+- Docker (including Docker Compose)
 
-## oAuth + Production Access Steps
+## Installation
 
-- In your Plaid developer account, search for "oAuth". For example, [US oAuth Approval steps can be found here](https://dashboard.plaid.com/settings/compliance/us-oauth-institutions).
+1. Download the [docker-compose.yml](https://github.com/OwlCaribou/plaid2actual/blob/main/docker-compose.yml) file. There's nothing to fill in.
+2. Start it: `docker compose up -d`
+3. Open http://localhost:3000 and **create your password**. There is only one account, and **there is no password reset**: the password is the only key to your saved credentials, so store it somewhere safe.
+4. In the app:
+   1. **Plaid settings**: your Plaid client ID and secret from [Developers → Keys](https://dashboard.plaid.com/developers/keys), and the environment. Each environment has its own secret: use Production for real banks, or Sandbox to try things out with Plaid's test banks (username `user_good`, password `pass_good`).
+   2. **Actual settings**: your Actual server's URL (as reachable from the container, e.g. `http://actual_server:5006` on the same Docker network) and password, then pick the budget.
+   3. **Banks**: link your banks.
+   4. **Account mapping**: choose which Actual account each bank account imports into (create the accounts in Actual first).
 
+`/config` holds your settings, linked banks and sync progress. Your Plaid and Actual credentials and bank access tokens are encrypted with a key that only your password can unlock; neither the password nor a hash of it is stored. plaid2actual also keeps no local copy of your budget: it downloads it for each import and deletes it afterwards, along with the Actual server's login token. So a copy of `/config` on its own is useless without the password.
 
-- Fill out your [Company Profile](https://dashboard.plaid.com/settings/company/profile) (I used my name, as a sole proprietor, and my address).
+**After plaid2actual restarts** (a container restart, an update, a reboot), scheduled imports wait until you log in once, because nothing else can unlock your credentials. Logging out doesn't pause them.
 
-- Fill out your required [application display information / App Branding](https://dashboard.plaid.com/settings/company/app-branding). For example, you'll need a logo, name of app, etc. Not all fields are required (will prompt you if they are).
+## Parameters
 
-- Addendum to Plaid MSA is automatically completed when you are approved for production access.
+| Environment Variable | Required | Description |
+|----------------------|----------|-------------|
+| `TZ`                 | No       | Your timezone from the [IANA database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List), e.g. `America/Chicago`, for the times in the container's logs. Defaults to UTC. |
+| `DEBUG`              | No       | Set to `1` for request logs and the Actual API's internal logging. |
 
-- Fill out the security questionairre (required for some banks). Doing this before requestion production access is strongly encouraged. I suggest answering truthfully, of course, but choosing secure options that don't require creating and uploading documentation, unless that's something you enjoy. I used the comment field liberally, stating that I am the only employee / contractor that will have access to the data, since it's only for personal use.  (see technical notes below). This was auto-approved, with a confirmation email almost immediately, since I was "secure enough".
+Nothing is required; everything else is set in the app.
 
-- Apply for production access. Typically takes 1-2 business days, and you will need to link a payment method. Make sure you include transactions, at the minimum, for services you want access to. I strongly recommend "Pay as You Go". Production "pay as you go" (at the time of writing) costs $0.30 / mo / account for transactions access, and $1.50 / account for initial authentication. You are given $500 credit / mo, free, for the first 6 months.
+## Plaid plans and connections
 
-- Once approved, you will have immediate access to some banks requiring oAuth (US Bank, etc), but others might have a delay until they are approved by the institutions in question (Chase has a roughly 2 week wait, etc).
+- Each bank login (a Plaid *Item*) uses one connection, however many accounts it has. On the Trial plan you can create 10, and **every Item ever created counts**: Plaid's docs say removing an Item with `/item/remove` does not let you create more.
+- plaid2actual keeps count of every production connection it has created, including unlinked ones, and compares it to the connection limit in Plaid settings (default 10, the Trial limit; `-1` for unlimited). It warns when 2 or fewer are left, and again when none are. Connections created outside plaid2actual (e.g. with another app on the same Plaid account) aren't included; the [Plaid Dashboard](https://dashboard.plaid.com/) has the authoritative number.
+- So log in to each bank only once. Linking accounts that are already linked is blocked, so you don't use a connection by accident.
+- When a bank asks you to log in again, use **Relink**, not unlink and link again. Relinking keeps the same Item.
+- Unlinking a bank asks you to confirm that it won't free up a connection. Only unlink banks you'll never use again.
+- The balance check uses the balances from `/accounts/get`, which is free, rather than the per-request `/accounts/balance/get`, so they can lag by a few hours.
 
-## oAuth Important Considerations
+## OAuth banks
 
-- oAuth requies serving the tool over HTTPS. 
+Many large US banks (Chase, US Bank, etc.) only connect via OAuth, which needs some setup in the Plaid Dashboard:
 
-- For the security audit questionnaire purposes, I put the URL I serve it from behind 2FA (Authelia). May be able to get by without.
+- Fill out your [Company Profile](https://dashboard.plaid.com/settings/company/profile) (as an individual is fine) and [App Branding](https://dashboard.plaid.com/settings/company/app-branding).
+- Complete the security questionnaire if asked. Answering truthfully that this is for personal use, with you as the only person with access, has worked for others.
+- Check the [OAuth institutions](https://dashboard.plaid.com/settings/compliance/us-oauth-institutions) page; some banks enable access immediately, others take a while.
 
-- Set the .env APP_URL value to your https address. https://example.com, for example.
+Linking OAuth banks from a desktop browser on `http://localhost` works without a redirect URI. To use plaid2actual from another machine, put it behind HTTPS (e.g. a reverse proxy to port 3000) and open that address instead. Linking from a mobile browser also needs a redirect URI, set in Plaid settings and under [Allowed redirect URIs](https://dashboard.plaid.com/developers/api).
 
-- When linking oAuth accounts, do the linking on a desktop / laptop is recommended (don't need a redirect URI in the code)
+## Limitations
 
-- I used a reverse proxy to proxy http://127.0.0.1:3000 (or whatever port you pick) to my https url in APP_URL, and would suggest the same.
-
-- I'm not sure if you need to add the Allowed Redirect URI or not, if you're using a Desktop / Laptop. That can be set here: https://dashboard.plaid.com/developers/api , if you want to be safe (use the same APP_URL value)
-
-- Even though some banks say they support oAuth in Development, I had a couple that said that, but only worked when I switched to Production.
-
-- If you want to keep costs down, I don't see any issues with running 2 instances of this, one set for Production (for oAuth), and one set for Development
-
-## Commands
-
-
-```
-  Usage
-    $ actualplaid <command> <flags>
-
-  Commands & Options
-    setup            Link bank accounts with your Actual Budget accounts via Plai
-    ls               List currently syncing accounts
-    import           Sync bank accounts to Actual Budget
-      --account, -a   The account to import, ex: --account="My Checking"
-      --since, -s     The start date after which transactions should be imported. Defaults to beginning of current month, format: yyyy-MM-dd, ex: --since=2020-05-28
-    config           Print the location of actualplaid the config file
-    check            Compare the Actual Budget balance to the synced accounts
-    --version        Print the version of actualplaid being used
-
-  Options for all commands
-    --user, -u       Specify the user to load configs for
-  Examples
-    $ actualplaid import --account="My Checking" --since="2020-05-28"
-```
+- The first import doesn't create a starting balance; add one manually in Actual. The balance check helps you find the right number.
+- Right after linking, Plaid may still be fetching history. If an import says so, wait a few minutes and try again.
+- Investment accounts aren't supported (`/transactions/sync` doesn't cover them).
+- There is one account and no password reset, and the password is the only way to decrypt your saved credentials. If you lose it, delete `/config/db.json` and set everything up again (linked banks are lost, and on the Trial plan linking them again uses new connections).
+- After a restart, imports are paused until you log in.

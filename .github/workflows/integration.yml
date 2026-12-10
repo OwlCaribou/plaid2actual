@@ -1,0 +1,70 @@
+name: Sandbox Integration Tests
+
+# End-to-end tests against Plaid's Sandbox and a real, throwaway Actual server.
+#
+# The Plaid Sandbox keys are the PLAID_CLIENT_ID and PLAID_CLIENT_SECRET secrets of the "sandbox" environment
+# (Settings → Environments), which should be restricted to the main branch. This workflow deliberately never runs on pull_request or
+# pull_request_target, so code from pull requests (including forks) can never run with the secrets.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-integration
+  cancel-in-progress: false
+
+jobs:
+  sandbox:
+    runs-on: ubuntu-latest
+    environment: sandbox
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Start a throwaway Actual server
+        run: |
+          # The same version as the @actual-app/api library the app uses.
+          version=$(node -p "require('./node_modules/@actual-app/api/package.json').version")
+          # A random password for this run only, hidden from the logs.
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          echo "ACTUAL_TEST_PASSWORD=$password" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/actual-data"
+          ACTUAL_DATA_DIR="$RUNNER_TEMP/actual-data" ACTUAL_PORT=5006 ACTUAL_HOSTNAME=127.0.0.1 \
+            nohup npx --yes "@actual-app/sync-server@$version" > "$RUNNER_TEMP/actual-server.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null http://127.0.0.1:5006/account/needs-bootstrap && exit 0
+            sleep 2
+          done
+          echo "Actual server didn't start:"; tail -50 "$RUNNER_TEMP/actual-server.log"; exit 1
+
+      - name: Run integration tests
+        env:
+          PLAID_SANDBOX_CLIENT_ID: ${{ secrets.PLAID_CLIENT_ID }}
+          PLAID_SANDBOX_SECRET: ${{ secrets.PLAID_CLIENT_SECRET }}
+          ACTUAL_TEST_SERVER_URL: http://127.0.0.1:5006
+        run: |
+          if [ -z "$PLAID_SANDBOX_CLIENT_ID" ] || [ -z "$PLAID_SANDBOX_SECRET" ]; then
+            echo "::error::PLAID_CLIENT_ID and PLAID_CLIENT_SECRET must be set as secrets of the sandbox environment."
+            exit 1
+          fi
+          npm run test:integration
+
+      - name: Actual server log
+        if: failure()
+        run: tail -100 "$RUNNER_TEMP/actual-server.log"

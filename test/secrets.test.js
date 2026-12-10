@@ -1,0 +1,66 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { createCipher, createUserKeys, unlockUserKeys, createKeyring, SecretError } from "../secrets.js";
+
+const key = () => crypto.randomBytes(32);
+
+test("encrypt/decrypt round-trips and never stores the plaintext", () => {
+    const cipher = createCipher(key());
+    const blob = cipher.encrypt("access-sandbox-123");
+    assert.match(blob, /^v1:/);
+    assert.ok(!blob.includes("access-sandbox-123"));
+    assert.equal(cipher.decrypt(blob), "access-sandbox-123");
+});
+
+test("each encryption uses a fresh IV", () => {
+    const cipher = createCipher(key());
+    assert.notEqual(cipher.encrypt("same"), cipher.encrypt("same"));
+});
+
+test("empty values stay empty", () => {
+    const cipher = createCipher(key());
+    assert.equal(cipher.encrypt(""), "");
+    assert.equal(cipher.encrypt(null), "");
+    assert.equal(cipher.decrypt(""), "");
+});
+
+test("another key can't decrypt, and tampering is detected", () => {
+    const cipher = createCipher(key());
+    const blob = cipher.encrypt("secret");
+    assert.throws(() => createCipher(key()).decrypt(blob), SecretError);
+    const [v, iv, tag, ct] = blob.split(":");
+    const flipped = Buffer.from(ct, "base64");
+    flipped[0] ^= 1;
+    assert.throws(() => cipher.decrypt([v, iv, tag, flipped.toString("base64")].join(":")), SecretError);
+    assert.throws(() => cipher.decrypt("garbage"), SecretError);
+});
+
+test("the password unlocks the data key; a wrong password doesn't", async () => {
+    const { record, cipher } = await createUserKeys("correct horse battery");
+    const blob = cipher.encrypt("plaid-secret");
+
+    const unlocked = await unlockUserKeys("correct horse battery", record);
+    assert.equal(unlocked.decrypt(blob), "plaid-secret");
+    assert.equal(await unlockUserKeys("wrong password!", record), null);
+});
+
+test("nothing stored reveals the password or the data key", async () => {
+    const { record } = await createUserKeys("correct horse battery");
+    const stored = JSON.stringify(record);
+    assert.ok(!stored.includes("correct horse"));
+    assert.deepEqual(Object.keys(record).sort(), ["kdf", "salt", "wrappedKey"]);
+    const again = await createUserKeys("correct horse battery");
+    assert.notEqual(again.record.salt, record.salt, "salted");
+    assert.notEqual(again.record.wrappedKey, record.wrappedKey);
+});
+
+test("the keyring holds unlocked keys in memory", () => {
+    const keys = createKeyring();
+    assert.equal(keys.get("u1"), null);
+    assert.equal(keys.has("u1"), false);
+    const cipher = createCipher(key());
+    keys.set("u1", cipher);
+    assert.equal(keys.get("u1"), cipher);
+    assert.equal(keys.has("u1"), true);
+});

@@ -1,6 +1,34 @@
+# Dependencies
 node_modules/
-.vscode/
-PATTERN/
+
+# Environment variable files
 .env
-temp_data_actual/
-*.json
+.env.*
+
+# Docker config volume (docker-compose.yml mounts ./config)
+/config/
+
+# Test / coverage output
+coverage/
+.nyc_output/
+
+# Logs
+npm-debug.log*
+*.log
+
+# IntelliJ / WebStorm
+.idea/
+*.iml
+
+# VS Code
+.vscode/
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+ehthumbs.db
+
+# Local test data (docker-compose.test.yml)
+/test-data/
