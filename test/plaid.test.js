@@ -71,5 +71,9 @@ test("other errors are not retried", async () => {
 test("describeError formats Plaid errors and plain errors", () => {
     assert.equal(describeError(plaidError("ITEM_LOGIN_REQUIRED", "login needed")), "ITEM_LOGIN_REQUIRED: login needed (request_id req123)");
     assert.equal(describeError(new Error("plain")), "plain");
+    // Wrong secret for the environment gets a hint (PLAID_ENV defaults to sandbox).
+    process.env.PLAID_CLIENT_ID ||= "x"; process.env.PLAID_SECRET ||= "x";
+    process.env.ACTUAL_SERVER_URL ||= "x"; process.env.ACTUAL_SERVER_PASSWORD ||= "x";
+    assert.match(describeError(plaidError("INVALID_API_KEYS", "invalid client_id or secret provided")), /PLAID_SECRET is the (Sandbox|Production) secret, matching PLAID_ENV/);
     assert.equal(plaidErrorCode(new Error("plain")), undefined);
 });

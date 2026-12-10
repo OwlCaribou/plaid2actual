@@ -25,7 +25,11 @@ export function plaidErrorCode(e) {
 export function describeError(e) {
     if (e instanceof PlaidError && e.body) {
         const { error_code, error_message, request_id } = e.body;
-        return `${error_code || "PLAID_ERROR"}: ${error_message || e.message}${request_id ? ` (request_id ${request_id})` : ""}`;
+        // Most often a Sandbox secret used with PLAID_ENV=production, or the other way around.
+        const hint = error_code === "INVALID_API_KEYS"
+            ? ` Check that PLAID_SECRET is the ${getAppConfigFromEnv().PLAID_ENV === "production" ? "Production" : "Sandbox"} secret, matching PLAID_ENV.`
+            : "";
+        return `${error_code || "PLAID_ERROR"}: ${error_message || e.message}${request_id ? ` (request_id ${request_id})` : ""}${hint}`;
     }
     return e?.message || String(e);
 }
