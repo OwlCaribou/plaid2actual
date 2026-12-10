@@ -29,3 +29,6 @@ npm-debug.log*
 # Windows
 Thumbs.db
 ehthumbs.db
+
+# Local test data (docker-compose.test.yml)
+/test-data/
