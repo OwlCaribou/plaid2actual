@@ -5,9 +5,6 @@ services:
       - "3000:3000"
     volumes:
       - ./config:/config
-    environment:
-      # Your timezone, from the IANA database, e.g. America/Chicago -- https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List
-      - TZ=
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

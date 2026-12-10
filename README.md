@@ -44,10 +44,9 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 
 | Environment Variable | Required | Description |
 |----------------------|----------|-------------|
-| `TZ`                 | No       | Your timezone from the [IANA database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List), e.g. `America/Chicago`, for the times in the container's logs. Defaults to UTC. |
 | `DEBUG`              | No       | Set to `1` for request logs and the Actual API's internal logging. |
 
-Nothing is required; everything else is set in the app.
+Nothing is required; everything is set in the app.
 
 ## Plaid plans and connections
 
