@@ -1,219 +1,223 @@
-const { getAppConfigFromEnv } = require("./config");
-const actual = require("@actual-app/api");
-const fs = require("fs");
-const inquirer = require("inquirer");
-let { q, runQuery } = require('@actual-app/api');
-
-
-const appConfig = getAppConfigFromEnv();
+import * as actual from "@actual-app/api";
+import fs from "node:fs";
+import inquirer from "inquirer";
+import { getAppConfigFromEnv, actualDataDir, ConfigError } from "./config.js";
 
 /**
- * 
+ * Connect to the Actual server and download the user's budget.
  * @returns {Promise<typeof actual>}
  */
-async function initialize(config) {
+export async function initialize(config) {
+    const appConfig = getAppConfigFromEnv();
+
+    let id = appConfig.ACTUAL_BUDGET_SYNC_ID || config.get("budget_id");
+    if (!id) {
+        if (!process.stdin.isTTY) {
+            throw new ConfigError("ACTUAL_BUDGET_SYNC_ID is not set (find it in Actual → Settings → Advanced settings → Sync ID).");
+        }
+        id = (await inquirer.prompt({
+            name: "budget_id",
+            message: `This is your (${config.get("user")}) first time using this user. What is your budget Sync ID? (Actual → Settings → Advanced settings → Sync ID)`,
+        })).budget_id.trim();
+        config.set("budget_id", id);
+    }
+
     try {
-        const tmp_dir = `./temp_data_actual/${config.get("user")}`
-        fs.mkdirSync(tmp_dir, { recursive: true });
+        const dataDir = actualDataDir(config.get("user"));
+        fs.mkdirSync(dataDir, { recursive: true });
         await actual.init({
             serverURL: appConfig.ACTUAL_SERVER_URL,
             password: appConfig.ACTUAL_SERVER_PASSWORD,
-            dataDir: tmp_dir
+            dataDir,
+            // Actual's API logs internal debug output by default; set DEBUG=1 to see it.
+            verbose: Boolean(process.env.DEBUG),
         });
 
-        let id = config.get("budget_id")
-        if (!id) {
-            id = (await inquirer.prompt({
-                name: "budget_id",
-                message: `This is your (${config.get('user')}) first time using this user, what is your budget sync Id? (Can be found in advanced settings on Actual as the 'Sync Id')`,
-            })).budget_id
-            config.set("budget_id", id)
-        }
-
-        if (appConfig.ACTUAL_SERVER_ENCRYPTION_PASSWORD) {
-            await actual.downloadBudget(id, { password: appConfig.ACTUAL_SERVER_ENCRYPTION_PASSWORD });
-        }
-        else {
-            await actual.downloadBudget(id);
-        }
+        await actual.downloadBudget(
+            id,
+            appConfig.ACTUAL_SERVER_ENCRYPTION_PASSWORD ? { password: appConfig.ACTUAL_SERVER_ENCRYPTION_PASSWORD } : undefined
+        );
     } catch (e) {
-        throw new Error(`Actual Budget Error: ${e.message}`);
+        throw new Error(`Actual Budget error: ${e.message}`, { cause: e });
     }
 
     return actual;
 }
 
-/**
- * 
- * @param {typeof actual} actualInstance 
- */
-function listAccounts(actualInstance) {
+export function listAccounts(actualInstance) {
     return actualInstance.getAccounts();
 }
 
-/**
- * Only works for the past month
- * @param {typeof actual} actualInstance 
- * @param {*} accountId 
- */
-async function getLastTransactionDate(actualInstance, accountId) {
-    const monthAgo = new Date();
-    monthAgo.setMonth(monthAgo.getMonth() - 1);
-
-    const transactions = await actualInstance.getTransactions(accountId, monthAgo, new Date());
-
-    if (transactions.length === 0) {
-        return new Date(0);
-    }
-
-    // Transactions of the day are already imported, so start from the next day.
-    const last = new Date(transactions[0].date);
-    last.setDate(last.getDate() + 1);
-
-    return last;
+/** Balance of an Actual account, in currency units (e.g. dollars). */
+export async function getBalance(actualInstance, accountId) {
+    return actualInstance.utils.integerToAmount(await actualInstance.getAccountBalance(accountId));
 }
 
-const ABN_AMRO_TRANSACTION_MAPPER = (accountId) => (transaction) => {
-    const description = transaction.name
+// ---------------------------------------------------------------------------
+// Plaid → Actual transaction mapping
+// ---------------------------------------------------------------------------
+
+/** ABN AMRO packs payee/description into one SEPA string; pull out the useful parts. */
+function parseAbnAmroDescription(description) {
     let notes = description;
     let payee = description;
 
     if (description.includes("TRTP")) {
-        let splitted = description.split("/");
-        if (splitted[2].includes("iDEAL") || splitted[2].includes("SEPA OVERBOEKING")) {
-            payee = splitted[8].trim();
-            notes = splitted[10].trim();
-        } else if (splitted[2].includes("SEPA Incasso")) {
-            payee = splitted[6].trim();
-            notes = splitted[10].trim();
+        const parts = description.split("/");
+        if (parts[2].includes("iDEAL") || parts[2].includes("SEPA OVERBOEKING")) {
+            payee = parts[8].trim();
+            notes = parts[10].trim();
+        } else if (parts[2].includes("SEPA Incasso")) {
+            payee = parts[6].trim();
+            notes = parts[10].trim();
         }
     } else if (description.includes("SEPA iDEAL")) {
-        let splitted = description.split("Naam:");
-        payee = splitted[1].split("Omschrijving:")[0].trim();
-        notes = splitted[1].split("Omschrijving:")[1].split("Kenmerk:")[0].trim();
+        const parts = description.split("Naam:");
+        payee = parts[1].split("Omschrijving:")[0].trim();
+        notes = parts[1].split("Omschrijving:")[1].split("Kenmerk:")[0].trim();
     } else if (description.includes("BEA")) {
-        let splitted = description.split(",");
-        let info = splitted[1].replace(" Apple Pay", "").replace("Betaalpas", "").replace("PAS544", "").trim();
-        payee = info;
+        const parts = description.split(",");
+        payee = parts[1].replace(" Apple Pay", "").replace("Betaalpas", "").replace("PAS544", "").trim();
     } else if (description.includes("SEPA Incasso")) {
-        let splitted = description.split("Naam:");
-        if (splitted[1].includes("Machtiging:")) {
-            payee = splitted[1].split("Machtiging:")[0].trim();
-        } else {
-            payee = splitted[1].split("Omschrijving:")[0].trim();
-        }
-        notes = splitted[1].split("Omschrijving:")[1].split("IBAN:")[0].trim();
+        const parts = description.split("Naam:");
+        payee = parts[1].includes("Machtiging:")
+            ? parts[1].split("Machtiging:")[0].trim()
+            : parts[1].split("Omschrijving:")[0].trim();
+        notes = parts[1].split("Omschrijving:")[1].split("IBAN:")[0].trim();
     } else if (description.includes("SEPA Overboeking")) {
-        let splitted = description.split("Naam:");
-        if (splitted.length > 1) {
-            if (splitted[1].includes("Omschrijving:")) {
-                payee = splitted[1].split("Omschrijving:")[0].trim();
-                if (splitted[1].includes("Kenmerk:")) {
-                    notes = splitted[1].split("Omschrijving:")[1].split("Kenmerk:")[0].trim();
-                } else {
-                    notes = splitted[1].split("Omschrijving:")[1].trim();
-                }
+        const parts = description.split("Naam:");
+        if (parts.length > 1) {
+            if (parts[1].includes("Omschrijving:")) {
+                payee = parts[1].split("Omschrijving:")[0].trim();
+                notes = parts[1].includes("Kenmerk:")
+                    ? parts[1].split("Omschrijving:")[1].split("Kenmerk:")[0].trim()
+                    : parts[1].split("Omschrijving:")[1].trim();
             } else {
-                payee = splitted[1].trim();
+                payee = parts[1].trim();
                 notes = "";
             }
         } else {
-            payee = splitted[0];
+            payee = parts[0];
             notes = "";
         }
     }
+    return { payee, notes };
+}
 
-
-    let convertedAmount = transaction.amount * 100;
-
-    convertedAmount = Math.round(convertedAmount);
-    convertedAmount *= -1;
-
-    return {
+/** Map a Plaid transaction to an Actual import entity. */
+export function mapTransaction(accountId, bankName, t) {
+    // Plaid: positive = money leaving the account. Actual: negative = outflow, in integer cents.
+    const amount = actual.utils.amountToInteger(-t.amount);
+    const base = {
         account: accountId,
-        date: transaction.date,
-        amount: convertedAmount,
-        payee_name: payee,
-        imported_payee: payee,
-        notes: notes,
-        imported_id: transaction.transaction_id,
+        date: t.date,
+        amount,
+        imported_id: t.transaction_id,
+        cleared: !t.pending,
+    };
+
+    if (bankName === "ABN AMRO") {
+        const { payee, notes } = parseAbnAmroDescription(t.name || "");
+        return { ...base, payee_name: payee, imported_payee: payee, notes };
     }
 
+    const payee = t.merchant_name || t.name;
+    return { ...base, payee_name: payee, imported_payee: t.name || payee };
 }
 
-
-const GENERIC_TRANSACTION_MAPPER = (accountId) => (transaction) => {
-    //if (transaction.pending) {
-    //    console.error(transaction, accountId)
-    //    throw new Error("Pending transactions are not supported")
-    //}
-
-    let convertedAmount = transaction.amount * 100;
-
-    convertedAmount = Math.round(convertedAmount);
-    convertedAmount *= -1;
-
-    return {
-        account: accountId,
-        date: transaction.date,
-        amount: convertedAmount,
-        payee_name: transaction.merchant_name || transaction.name,
-        imported_payee: transaction.merchant_name || transaction.name,
-        //notes: transaction.name,
-        imported_id: transaction.transaction_id,
-        cleared: !transaction.pending,
-    }
-}
-const map = {
-    "ABN AMRO": ABN_AMRO_TRANSACTION_MAPPER,
-}
-
-const transactionMapper = (accountId, bank) => {
-    if (map[bank]) {
-        return map[bank](accountId)
-    } else {
-        return GENERIC_TRANSACTION_MAPPER(accountId)
-    }
-}
-
-
-async function importPlaidTransactions(actualInstance, accountId, bank, transactions) {
-    const mapped = transactions
-        .map(transactionMapper(accountId, bank))
-
-    const actualResult = await actualInstance.importTransactions(
-        accountId,
-        mapped
+/** Look up Actual transactions in `accountId` by imported_id. Returns Map<imported_id, row>. */
+async function findByImportedIds(actualInstance, accountId, importedIds) {
+    const ids = [...new Set(importedIds.filter(Boolean))];
+    if (!ids.length) return new Map();
+    const { data } = await actualInstance.aqlQuery(
+        actualInstance.q("transactions")
+            .filter({ account: accountId, imported_id: { $oneof: ids } })
+            .select(["id", "imported_id", "is_parent"])
     );
-    console.log("Imported transactions raw data START:")
-    console.log(transactions)
-    console.log("ENV")
-    console.log("Actual logs: ", actualResult);
-}
-
-async function getBalance(actualInstance, accountId) {
-    const balance = await actualInstance.runQuery(q('transactions')
-        .filter({ account: accountId })
-        //.options({ splits: 'inline' })
-        .calculate({ $sum: '$amount' }),)
-    return balance.data;
+    return new Map(data.map((row) => [row.imported_id, row]));
 }
 
 /**
- * 
- * @param {typeof actual} actualInstance 
+ * Apply one batch of /transactions/sync updates for a single Actual account.
+ *
+ * - added (posted, replacing a pending txn we already imported): re-key the existing Actual txn so the
+ *   user's category/notes survive the pending → posted transition.
+ * - added (new): imported via importTransactions (dedupes on imported_id, honours Actual rules).
+ * - modified: amount/date/cleared updated in place.
+ * - removed: deleted from Actual.
+ *
+ * @param {{added: any[], modified: any[], removed: {transaction_id: string}[]}} changes already filtered to this account
+ * @param {{since?: string, dryRun?: boolean}} opts `since` (yyyy-MM-dd) skips *new* transactions dated before it
  */
-async function finalize(actualInstance) {
-    await actualInstance.sync()
-    await actualInstance.shutdown();
+export async function applyPlaidChanges(actualInstance, accountId, bankName, changes, opts = {}) {
+    const { since, dryRun } = opts;
+    const stats = { added: 0, updated: 0, removed: 0, skippedBeforeSince: 0 };
+
+    const existing = await findByImportedIds(actualInstance, accountId, [
+        ...changes.added.map((t) => t.pending_transaction_id),
+        ...changes.modified.map((t) => t.transaction_id),
+        ...changes.removed.map((t) => t.transaction_id),
+    ]);
+
+    const toImport = [];
+    const updates = [];
+
+    for (const t of changes.added) {
+        const pendingRow = t.pending_transaction_id && existing.get(t.pending_transaction_id);
+        if (pendingRow) {
+            updates.push([pendingRow, t]);
+            // The pending id is now gone from Actual, so a matching "removed" entry is a no-op.
+            existing.delete(t.pending_transaction_id);
+        } else if (since && t.date < since) {
+            stats.skippedBeforeSince++;
+        } else {
+            toImport.push(mapTransaction(accountId, bankName, t));
+        }
+    }
+
+    for (const t of changes.modified) {
+        const row = existing.get(t.transaction_id);
+        if (row) {
+            updates.push([row, t]);
+        } else if (!since || t.date >= since) {
+            toImport.push(mapTransaction(accountId, bankName, t));
+        }
+    }
+
+    const toRemove = changes.removed
+        .map((t) => existing.get(t.transaction_id))
+        .filter(Boolean);
+
+    if (dryRun) {
+        return { ...stats, added: toImport.length, updated: updates.length, removed: toRemove.length, errors: [] };
+    }
+
+    for (const [row, t] of updates) {
+        const mapped = mapTransaction(accountId, bankName, t);
+        const fields = { imported_id: mapped.imported_id, date: mapped.date, cleared: mapped.cleared };
+        // Changing a split parent's amount would unbalance its children; leave those for the user.
+        if (!row.is_parent) fields.amount = mapped.amount;
+        await actualInstance.updateTransaction(row.id, fields);
+        stats.updated++;
+    }
+
+    let errors = [];
+    if (toImport.length) {
+        const result = await actualInstance.importTransactions(accountId, toImport);
+        errors = result.errors || [];
+        stats.added = result.added?.length ?? 0;
+        stats.updated += result.updated?.length ?? 0;
+    }
+
+    for (const row of toRemove) {
+        await actualInstance.deleteTransaction(row.id);
+        stats.removed++;
+    }
+
+    return { ...stats, errors };
 }
 
-module.exports = {
-    initialize,
-    listAccounts,
-    getLastTransactionDate,
-    importPlaidTransactions,
-    transactionMapper,
-    finalize,
-    getBalance
+export async function finalize(actualInstance) {
+    await actualInstance.sync();
+    await actualInstance.shutdown();
 }

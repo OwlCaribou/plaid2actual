@@ -1,44 +1,52 @@
 #!/usr/bin/env node
-const meow = require("meow");
-const actualPlaid = require("./cli.js");
+import meow from "meow";
+import run from "./cli.js";
+import { ConfigError } from "./config.js";
+
 const cli = meow(
     `
   Usage
     $ actualplaid <command> <flags>
 
   Commands & Options
-    setup            Link bank accounts with your Actual Budget accounts via Plaid
+    setup            Link bank accounts via Plaid and map them to Actual Budget accounts
     ls               List currently syncing accounts
-    import           Sync bank accounts to Actual Budget
-      --account, -a  The account to import, ex: --account="My Checking"
-      --since, -s    The start date after which transactions should be imported. Defaults to beginning of current month, format: yyyy-MM-dd, ex: --since=2020-05-28
-    config           Print the location of actualplaid the config file
-    check            Compare the Actual Budger balance to the synced accounts
+    import           Sync new, changed and removed transactions into Actual Budget
+      --account, -a  Only import this Actual account (and others sharing its bank login), ex: --account="My Checking"
+      --since, -s    Skip new transactions dated before this day, format: yyyy-MM-dd, ex: --since=2025-01-01
+    check            Compare Actual Budget balances to the balances Plaid reports
+    relink           Log in to a bank again when Plaid says it's needed (reuses the existing connection)
+    unlink           Remove a bank login from Plaid and stop syncing it
+    config           Print the location of the actualplaid config file
     --version        Print the version of actualplaid being used
 
-
   Options for all commands
-    --user, -u       Specify the user to load configs for 
+    --user, -u       Specify the user to load configs for
 
   Examples
-    $ actualplaid import --account="My Checking" --since="2020-05-28"
+    $ actualplaid import --account="My Checking" --since="2025-01-01"
 `,
     {
+        importMeta: import.meta,
         flags: {
-            user: {
-                alias: "u",
-                type: "string",
-            },
-            account: {
-                alias: "a",
-                type: "string",
-            },
-            since: {
-                alias: "s",
-                type: "string",
-            },
+            user: { shortFlag: "u", type: "string" },
+            account: { shortFlag: "a", type: "string" },
+            since: { shortFlag: "s", type: "string" },
         },
     }
 );
 
-actualPlaid(cli.input[0], cli.flags);
+try {
+    await run(cli.input[0], cli.flags);
+} catch (e) {
+    // Exit quietly on Ctrl+C during a prompt.
+    if (e?.name === "ExitPromptError") {
+        process.exitCode = 130;
+    } else {
+        console.error(`Error: ${e.message}`);
+        // 2 = configuration problem that retrying won't fix; the Docker loop stops on it.
+        process.exitCode = e instanceof ConfigError ? 2 : 1;
+    }
+}
+// Actual's API and the HTTP client can keep handles open; don't hang after the command finishes.
+process.exit();

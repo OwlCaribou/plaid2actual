@@ -1,27 +1,36 @@
 {
-	"name": "actualplaid-cli",
+	"name": "plaid2actual",
 	"version": "0.0.6",
-	"description": "Import transactions from your bank accounts into Actual Budget via Plaid API",
-	"main": "cli.js",
+	"description": "Import transactions from your bank accounts into Actual Budget via the Plaid API",
+	"main": "index.js",
 	"bin": {
-		"actualplaid": "cli.js"
+		"actualplaid": "index.js"
 	},
 	"author": "Luke Herrington <lherrington100@gmail.com>",
 	"license": "MIT",
-	"dependencies": {
-		"@actual-app/api": "^6.7.1",
-		"better-opn": "^2.0.0",
-		"conf": "^7.1.1",
-		"date-fns": "^2.15.0",
-		"dotenv": "^16.3.1",
-		"fastify": "^3.1.1",
-		"@fastify/static": "^5.0.0",
-		"inquirer": "^7.3.3",
-		"meow": "^7.0.1",
-		"plaid": "^23.0.0",
-		"terminal-link": "^2.1.1"
-	},
 	"engines": {
-		"node": ">=10"
+		"node": ">=22"
+	},
+	"type": "module",
+	"dependencies": {
+		"@actual-app/api": "^26.12.0",
+		"@fastify/static": "^11.0.0",
+		"better-opn": "^3.0.2",
+		"conf": "^16.0.0",
+		"date-fns": "^4.4.0",
+		"dotenv": "^18.0.10",
+		"fastify": "^5.12.8",
+		"inquirer": "^15.0.0",
+		"meow": "^14.1.0",
+		"plaid": "^52.0.0",
+		"terminal-link": "^5.0.0"
+	},
+	"scripts": {
+		"test": "node --test --test-reporter=spec 'test/**/*.test.js'"
+	},
+	"private": true,
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/OwlCaribou/plaid2actual.git"
 	}
 }
