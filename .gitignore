@@ -1,6 +1,33 @@
+# Dependencies
 node_modules/
-.vscode/
-PATTERN/
+
+# Environment variable files (keep the sample)
 .env
+.env.*
+!.env.sample
+
+# plaid2actual state: Actual's local budget cache, Docker config volume
 temp_data_actual/
-*.json
+/config/
+
+# Test / coverage output
+coverage/
+.nyc_output/
+
+# Logs
+npm-debug.log*
+*.log
+
+# IntelliJ / WebStorm
+.idea/
+*.iml
+
+# VS Code
+.vscode/
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+ehthumbs.db
