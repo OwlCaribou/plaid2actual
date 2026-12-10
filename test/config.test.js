@@ -14,13 +14,9 @@ test("applies defaults", () => {
     assert.equal(c.PLAID_ENV, "sandbox");
     assert.equal(c.APP_PORT, 3000);
     assert.equal(c.APP_BIND_ADDRESS, "127.0.0.1");
-    assert.equal(c.APP_URL, "http://localhost");
-    assert.deepEqual(c.PLAID_PRODUCTS, ["transactions"]);
     assert.deepEqual(c.PLAID_COUNTRY_CODES, ["US"]);
-    assert.equal(c.PLAID_DAYS_REQUESTED, 730);
     assert.equal(c.PLAID_ITEM_LIMIT, 10);
     assert.equal(c.ACTUAL_SERVER_ENCRYPTION_PASSWORD, "");
-    assert.equal(c.ACTUAL_BUDGET_SYNC_ID, "");
 });
 
 test("parses lists and trims values", () => {
@@ -28,13 +24,9 @@ test("parses lists and trims values", () => {
         ...base,
         PLAID_COUNTRY_CODES: "US, CA ,",
         PLAID_ENV: " Production ",
-        APP_URL: "https://plaid.example.com/",
-        ACTUAL_BUDGET_SYNC_ID: "  abc  ",
     });
     assert.deepEqual(c.PLAID_COUNTRY_CODES, ["US", "CA"]);
     assert.equal(c.PLAID_ENV, "production");
-    assert.equal(c.APP_URL, "https://plaid.example.com");
-    assert.equal(c.ACTUAL_BUDGET_SYNC_ID, "abc");
 });
 
 test("rejects the retired development environment", () => {
@@ -72,8 +64,6 @@ test("falls back to the legacy per-environment secret for the selected environme
 for (const [name, env, pattern] of [
     ["non-numeric port", { APP_PORT: "abc" }, /APP_PORT/],
     ["out-of-range port", { APP_PORT: "70000" }, /APP_PORT/],
-    ["too many history days", { PLAID_DAYS_REQUESTED: "731" }, /PLAID_DAYS_REQUESTED/],
-    ["zero history days", { PLAID_DAYS_REQUESTED: "0" }, /PLAID_DAYS_REQUESTED/],
     ["zero item limit", { PLAID_ITEM_LIMIT: "0" }, /PLAID_ITEM_LIMIT/],
     ["negative item limit other than -1", { PLAID_ITEM_LIMIT: "-5" }, /PLAID_ITEM_LIMIT/],
     ["non-numeric item limit", { PLAID_ITEM_LIMIT: "lots" }, /PLAID_ITEM_LIMIT/],

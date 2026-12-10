@@ -4,23 +4,46 @@ import inquirer from "inquirer";
 import { getAppConfigFromEnv, actualDataDir, ConfigError } from "./config.js";
 
 /**
- * Connect to the Actual server and download the user's budget.
+ * Budgets on the Actual server as prompt choices ({name, value: sync id}), one per budget.
+ * getBudgets() lists local copies and server files, so the same budget can appear twice.
+ * @param {Array<{name: string, groupId?: string}>} budgets
+ */
+export function budgetChoices(budgets) {
+    const byGroup = new Map();
+    for (const b of budgets) {
+        if (b.groupId && !byGroup.has(b.groupId)) byGroup.set(b.groupId, { name: b.name, value: b.groupId });
+    }
+    return [...byGroup.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Ask which budget on the Actual server to import into. */
+async function pickBudget(actualInstance, config) {
+    if (!process.stdin.isTTY) {
+        throw new ConfigError("No Actual budget selected yet. Run `setup` first.");
+    }
+    const choices = budgetChoices(await actualInstance.getBudgets());
+    if (!choices.length) {
+        throw new ConfigError("No budgets found on the Actual server. Create one in Actual (and sync it) first.");
+    }
+    if (choices.length === 1) {
+        console.log(`Using Actual budget "${choices[0].name}".`);
+        return choices[0].value;
+    }
+    const { budgetId } = await inquirer.prompt({
+        type: "select",
+        name: "budgetId",
+        message: `Which Actual budget should ${config.get("user").replace(/_(sandbox|production)$/, "")} import into?`,
+        choices,
+    });
+    return budgetId;
+}
+
+/**
+ * Connect to the Actual server and download the user's budget. The first time, asks which budget to use and remembers it.
  * @returns {Promise<typeof actual>}
  */
 export async function initialize(config) {
     const appConfig = getAppConfigFromEnv();
-
-    let id = appConfig.ACTUAL_BUDGET_SYNC_ID || config.get("budget_id");
-    if (!id) {
-        if (!process.stdin.isTTY) {
-            throw new ConfigError("ACTUAL_BUDGET_SYNC_ID is not set (find it in Actual → Settings → Advanced settings → Sync ID).");
-        }
-        id = (await inquirer.prompt({
-            name: "budget_id",
-            message: `This is your (${config.get("user")}) first time using this user. What is your budget Sync ID? (Actual → Settings → Advanced settings → Sync ID)`,
-        })).budget_id.trim();
-        config.set("budget_id", id);
-    }
 
     try {
         const dataDir = actualDataDir(config.get("user"));
@@ -32,7 +55,17 @@ export async function initialize(config) {
             // Actual's API logs internal debug output by default; set DEBUG=1 to see it.
             verbose: Boolean(process.env.DEBUG),
         });
+    } catch (e) {
+        throw new Error(`Could not connect to the Actual server: ${e.message}`, { cause: e });
+    }
 
+    let id = config.get("budget_id");
+    if (!id) {
+        id = await pickBudget(actual, config);
+        config.set("budget_id", id);
+    }
+
+    try {
         await actual.downloadBudget(
             id,
             appConfig.ACTUAL_SERVER_ENCRYPTION_PASSWORD ? { password: appConfig.ACTUAL_SERVER_ENCRYPTION_PASSWORD } : undefined

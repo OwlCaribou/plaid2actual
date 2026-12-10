@@ -3,40 +3,31 @@ services:
     image: owlcaribou/plaid2actual:latest
     environment:
       # Required
+      # 'production' for real banks (including Plaid's Trial plan), or 'sandbox' to try it out with Plaid's
+      # test banks (log in with user_good / pass_good). Must match the secret below
+      - PLAID_ENV=production
       # Plaid keys: https://dashboard.plaid.com/developers/keys
       - PLAID_CLIENT_ID=
-      # The secret for PLAID_ENV
+      # The secret for PLAID_ENV (Plaid has a separate Production and Sandbox secret)
       - PLAID_SECRET=
       # Your Actual server, as reachable from this container (e.g. http://actual_server:5006 on the same Docker network)
       - ACTUAL_SERVER_URL=
       - ACTUAL_SERVER_PASSWORD=
-      # Actual → Settings → Advanced settings → Sync ID
-      - ACTUAL_BUDGET_SYNC_ID=
       ### Optional ###
-      # 'production' for real banks (including Plaid's Trial plan), or 'sandbox' for Plaid's test banks
-      #- PLAID_ENV=production
       # Only if your budget file uses end-to-end encryption
       #- ACTUAL_SERVER_ENCRYPTION_PASSWORD=
       # How often to import transactions, in minutes. Plaid checks banks for new transactions 1-4 times a day
       #- SYNC_INTERVAL=360
-      # Production bank connections your Plaid plan allows (Trial: 10), or -1 for unlimited. Used for usage warnings
-      #- PLAID_ITEM_LIMIT=10
       # Comma-separated country codes of your banks
       #- PLAID_COUNTRY_CODES=US
-      #- PLAID_LANGUAGE=en
-      # Days of history to request when a bank is first linked (max 730)
-      #- PLAID_DAYS_REQUESTED=730
-      # Port and public URL of the Plaid Link page used by `setup` and `relink`. Set APP_URL if you
-      # reach it through a reverse proxy (HTTPS), e.g. https://plaid.example.com
-      #- APP_PORT=3000
-      #- APP_URL=http://localhost
-      # OAuth redirect URI, only for OAuth banks linked from a mobile browser (also add it in the Plaid Dashboard)
-      #- PLAID_REDIRECT_URI=
+      # Production bank connections your Plaid plan allows (Trial: 10), or -1 for unlimited. Used for usage warnings
+      #- PLAID_ITEM_LIMIT=10
     ports:
-      # Only used while `setup`/`relink` runs (docker compose run --rm --service-ports plaid2actual setup)
+      # Plaid Link page, only used while `setup`/`relink` runs (docker compose run --rm --service-ports plaid2actual setup).
+      # To use another host port, change the first number only, e.g. "127.0.0.1:8080:3000"
       - "127.0.0.1:3000:3000"
     volumes:
-      # Linked banks, account mappings and sync state. Contains Plaid access tokens: keep it private.
+      # Linked banks, account mappings, chosen budget and sync state. Contains Plaid access tokens: keep it private.
       - ./config:/config
     restart: unless-stopped
     security_opt:

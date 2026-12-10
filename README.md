@@ -14,7 +14,7 @@ It is a revival of [youngcw/actualplaid](https://github.com/youngcw/actualplaid)
    - **New transactions** are imported, de-duplicated by Plaid's transaction ID, and run through your Actual rules.
    - **Pending transactions** are imported as uncleared. When one posts, the existing Actual transaction is updated in place (new amount and date, marked cleared), so the category and notes you set are kept.
    - **Modified** transactions are updated, and **removed** ones (e.g. a pending charge that dropped off) are deleted.
-   - The first import of a newly linked bank pulls all the history Plaid has (up to `PLAID_DAYS_REQUESTED`, default 2 years).
+   - The first import of a newly linked bank pulls all the history Plaid has (up to 2 years). Use `--since` to import less.
    - Sync progress is only saved after Actual has synced, so a failed run is simply retried next time.
 
 With Docker, the container runs `import` every `SYNC_INTERVAL` minutes.
@@ -30,7 +30,7 @@ With Docker, the container runs `import` every `SYNC_INTERVAL` minutes.
 ## Installation
 
 1. Get your Plaid **client ID** and **secret** from [Developers → Keys](https://dashboard.plaid.com/developers/keys). Each environment has its own secret: use the Production secret for real banks, or the Sandbox secret to try things out with Plaid's test banks (username `user_good`, password `pass_good`).
-2. In Actual, create the accounts you want to sync, and copy your budget's **Sync ID** from Settings → Advanced settings.
+2. In Actual, create the accounts you want to sync. `setup` asks which budget to use (if your server has more than one) and remembers it.
 3. Pick one of the following installation methods.
 
 ### Option 1: Docker Compose (recommended)
@@ -57,12 +57,12 @@ Run any other command the same way, e.g. `docker compose run --rm plaid2actual l
 ```
 docker run -it --rm -p 127.0.0.1:3000:3000 -v plaid2actual-config:/config \
   -e PLAID_CLIENT_ID=... -e PLAID_SECRET=... -e PLAID_ENV=production \
-  -e ACTUAL_SERVER_URL=http://actual.example:5006 -e ACTUAL_SERVER_PASSWORD=... -e ACTUAL_BUDGET_SYNC_ID=... \
+  -e ACTUAL_SERVER_URL=http://actual.example:5006 -e ACTUAL_SERVER_PASSWORD=... \
   docker.io/owlcaribou/plaid2actual:latest setup
 
 docker run -d --restart unless-stopped -v plaid2actual-config:/config \
   -e PLAID_CLIENT_ID=... -e PLAID_SECRET=... -e PLAID_ENV=production \
-  -e ACTUAL_SERVER_URL=http://actual.example:5006 -e ACTUAL_SERVER_PASSWORD=... -e ACTUAL_BUDGET_SYNC_ID=... \
+  -e ACTUAL_SERVER_URL=http://actual.example:5006 -e ACTUAL_SERVER_PASSWORD=... \
   docker.io/owlcaribou/plaid2actual:latest
 ```
 
@@ -92,21 +92,17 @@ All commands accept `--user=<name>` (`-u`) to keep separate configs, e.g. for di
 
 | Environment Variable                | Required | Description                                                                                                                                       | Default            |
 |-------------------------------------|----------|---------------------------------------------------------------------------------------------------------------------------------------------------|--------------------|
+| `PLAID_ENV`                         | Yes      | `production` for real banks (including the Trial plan) or `sandbox` for Plaid's test banks. Must match `PLAID_SECRET`. Only defaults to `sandbox` when running the script directly. | `production` in `docker-compose.yml` |
 | `PLAID_CLIENT_ID`                   | Yes      | Your Plaid client ID.                                                                                                                             | None               |
 | `PLAID_SECRET`                      | Yes      | Your Plaid secret for `PLAID_ENV`.                                                                                                                | None               |
 | `ACTUAL_SERVER_URL`                 | Yes      | URL of your Actual server, as reachable from plaid2actual.                                                                                        | None               |
 | `ACTUAL_SERVER_PASSWORD`            | Yes      | Your Actual server password.                                                                                                                      | None               |
-| `ACTUAL_BUDGET_SYNC_ID`             | Docker   | The budget's Sync ID (Actual → Settings → Advanced settings). When running directly, you're asked for it once if unset.                           | None               |
-| `PLAID_ENV`                         | No       | `production` for real banks (including the Trial plan) or `sandbox` for Plaid's test banks.                                                        | `sandbox`          |
 | `ACTUAL_SERVER_ENCRYPTION_PASSWORD` | No       | Only if your budget file uses end-to-end encryption.                                                                                              | None               |
 | `SYNC_INTERVAL`                     | No       | Docker only: minutes between imports. Plaid checks banks for new transactions 1–4 times a day.                                                     | `360`              |
 | `PLAID_ITEM_LIMIT`                  | No       | Production bank connections (Items) your Plaid plan allows, or `-1` for unlimited. Used to show usage and warn before you run out.                 | `10`               |
 | `PLAID_COUNTRY_CODES`               | No       | Comma-separated country codes of your banks.                                                                                                      | `US`               |
-| `PLAID_LANGUAGE`                    | No       | Language of the Plaid Link page.                                                                                                                  | `en`               |
-| `PLAID_DAYS_REQUESTED`              | No       | Days of history to request when a bank is first linked (1–730). Only applies to banks linked after it's set.                                      | `730`              |
-| `APP_PORT`                          | No       | Port of the Plaid Link page used by `setup` and `relink`.                                                                                         | `3000`             |
-| `APP_BIND_ADDRESS`                  | No       | Address the Plaid Link page listens on. Set to `0.0.0.0` in the Docker image.                                                                     | `127.0.0.1`        |
-| `APP_URL`                           | No       | URL you open the Plaid Link page at, if it's not `http://localhost` (e.g. behind an HTTPS reverse proxy).                                          | `http://localhost` |
+| `APP_PORT`                          | No       | Running directly only: port of the Plaid Link page used by `setup` and `relink`. With Docker, change the host port in `ports:` instead. | `3000` |
+| `APP_BIND_ADDRESS`                  | No       | Running directly only: address the Plaid Link page listens on.                                                    | `127.0.0.1`        |
 | `PLAID_REDIRECT_URI`                | No       | OAuth redirect URI. Only needed for OAuth banks linked from a mobile browser; also add it under [Allowed redirect URIs](https://dashboard.plaid.com/developers/api). | None |
 | `DEBUG`                             | No       | Set to `1` to show the Actual API's internal logging.                                                                                             | None               |
 
@@ -128,7 +124,7 @@ Many large US banks (Chase, US Bank, etc.) only connect via OAuth, which needs s
 - Complete the security questionnaire if asked. Answering truthfully that this is for personal use, with you as the only person with access, has worked for others.
 - Check the [OAuth institutions](https://dashboard.plaid.com/settings/compliance/us-oauth-institutions) page; some banks enable access immediately, others take a while.
 
-Linking OAuth banks from a desktop browser on `http://localhost` works without a redirect URI. If you serve the link page from another machine, put it behind HTTPS (e.g. a reverse proxy to port 3000), ideally with authentication in front of it, and set `APP_URL` to that address.
+Linking OAuth banks from a desktop browser on `http://localhost` works without a redirect URI. If you serve the link page from another machine, put it behind HTTPS (e.g. a reverse proxy to port 3000), ideally with authentication in front of it, and open that address instead.
 
 ## Limitations
 

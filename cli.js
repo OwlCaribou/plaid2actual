@@ -12,6 +12,12 @@ import { initialize, applyPlaidChanges, listAccounts, finalize, getBalance } fro
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+/** Languages Plaid Link can be displayed in (see LinkTokenCreateRequest.language). */
+const PLAID_LINK_LANGUAGES = new Set(["da", "nl", "en", "et", "fr", "de", "ht", "hi", "it", "lv", "lt", "nb", "pl", "pt", "ro", "es", "sv", "vi"]);
+
+/** Days of history to request when a bank is first linked: Plaid's maximum. `import --since` trims it. */
+const DAYS_REQUESTED = 730;
+
 /** Plaid error codes that mean the user must log in to the bank again (fixed with `relink`). */
 const RELINK_ERROR_CODES = new Set(["ITEM_LOGIN_REQUIRED", "PENDING_EXPIRATION", "PENDING_DISCONNECT"]);
 
@@ -55,6 +61,22 @@ export function plaidBalanceForActual(plaidAccount) {
     const current = plaidAccount?.balances?.current;
     if (current == null) return null;
     return ["credit", "loan"].includes(plaidAccount.type) ? -current : current;
+}
+
+/**
+ * Plaid Link language for a browser's language list (navigator.languages), e.g. "nl-NL" → "nl".
+ * Falls back to English when none is supported.
+ * @param {string[] | string | undefined} browserLanguages
+ */
+export function linkLanguage(browserLanguages) {
+    const list = Array.isArray(browserLanguages) ? browserLanguages : [browserLanguages];
+    for (const tag of list) {
+        if (typeof tag !== "string") continue;
+        let lang = tag.trim().toLowerCase().split(/[-_]/)[0];
+        if (lang === "no" || lang === "nn") lang = "nb"; // Plaid only has Norwegian Bokmål
+        if (PLAID_LINK_LANGUAGES.has(lang)) return lang;
+    }
+    return "en";
 }
 
 /**
@@ -211,15 +233,15 @@ function buildServer({ updateItem } = {}) {
             user: { client_user_id: config.get("user") },
             client_name: "Actual Budget Plaid Importer",
             country_codes: appConfig.PLAID_COUNTRY_CODES,
-            language: appConfig.PLAID_LANGUAGE,
+            language: linkLanguage(req.body?.languages),
             ...(appConfig.PLAID_REDIRECT_URI ? { redirect_uri: appConfig.PLAID_REDIRECT_URI } : {}),
         };
         if (updateItem) {
             // Update mode: same Item and access token, so it doesn't use another connection.
             request.access_token = updateItem.token;
         } else {
-            request.products = appConfig.PLAID_PRODUCTS;
-            request.transactions = { days_requested: appConfig.PLAID_DAYS_REQUESTED };
+            request.products = ["transactions"];
+            request.transactions = { days_requested: DAYS_REQUESTED };
         }
         try {
             const response = await plaid.link.createToken(request);
@@ -302,12 +324,15 @@ async function runLinkServer(opts) {
         throw new Error(`Could not start the linking web server on ${appConfig.APP_BIND_ADDRESS}:${appConfig.APP_PORT}: ${e.message}`);
     }
 
-    const url = appConfig.APP_URL === "http://localhost" ? `http://localhost:${appConfig.APP_PORT}` : appConfig.APP_URL;
-    if (url.startsWith("http://localhost") && !IN_DOCKER) {
-        console.log(`Opening ${url} to link with Plaid...\nNOTE: Return to this terminal when you're done.`);
-        opn(url);
+    const url = `http://localhost:${appConfig.APP_PORT}`;
+    if (IN_DOCKER) {
+        console.log(
+            `Open ${url} in a browser to link with Plaid (or the host port / HTTPS address you've published it at).\n` +
+            "NOTE: Return to this terminal when you're done."
+        );
     } else {
-        console.log(`Open ${url} in a browser to link with Plaid...\nNOTE: Return to this terminal when you're done.`);
+        console.log(`Opening ${url} to link with Plaid (if you reach this machine at another address, use that instead)...\nNOTE: Return to this terminal when you're done.`);
+        opn(url);
     }
 
     try {

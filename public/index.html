@@ -60,7 +60,8 @@
         let mode = "new";
 
         async function createHandler() {
-            const token = await postJSON("/create_link_token");
+            // Show Plaid Link in the browser's language when Plaid supports it.
+            const token = await postJSON("/create_link_token", { languages: navigator.languages || [navigator.language] });
             mode = token.mode;
             if (mode === "update") {
                 button.textContent = `Log in to ${token.bank} again`;

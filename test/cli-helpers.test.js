@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupAccountsByItem, changesForAccount, plaidBalanceForActual, linkedItems, createdItemIds, itemUsage } from "../cli.js";
+import { groupAccountsByItem, changesForAccount, plaidBalanceForActual, linkedItems, createdItemIds, itemUsage, linkLanguage } from "../cli.js";
 
 const syncEntry = (itemId, plaidId, name) => ({
     actualName: name,
@@ -84,5 +84,24 @@ for (const [used, limit, expected] of [
 ]) {
     test(`itemUsage: ${used} used of ${limit} → ${expected.level}`, () => {
         assert.deepEqual(itemUsage(used, limit), { used, limit, ...expected });
+    });
+}
+
+for (const [input, expected] of [
+    [["nl-NL", "en-US"], "nl"],
+    [["en-US"], "en"],
+    [["fr-CA"], "fr"],
+    [["ja-JP", "de-DE"], "de"],
+    [["ja-JP"], "en"],
+    [["nb-NO"], "nb"],
+    [["no"], "nb"],
+    [["nn-NO"], "nb"],
+    ["es_MX", "es"],
+    [[], "en"],
+    [undefined, "en"],
+    [[42, null], "en"],
+]) {
+    test(`linkLanguage(${JSON.stringify(input)}) → ${expected}`, () => {
+        assert.equal(linkLanguage(input), expected);
     });
 }

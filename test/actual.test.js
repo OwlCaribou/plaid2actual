@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as actual from "@actual-app/api";
-import { applyPlaidChanges, mapTransaction } from "../actual.js";
+import { applyPlaidChanges, mapTransaction, budgetChoices } from "../actual.js";
 
 /** Plaid-shaped transaction for Plaid account "pa1". Plaid amounts are positive for money out. */
 const T = (id, date, amount, extra = {}) => ({
@@ -47,6 +47,19 @@ test("mapTransaction parses ABN AMRO SEPA descriptions", () => {
     const m = mapTransaction("acct", "ABN AMRO", T("t", "2025-01-01", 900, { name }));
     assert.equal(m.payee_name, "J Jansen");
     assert.equal(m.notes, "Rent May");
+});
+
+test("budgetChoices lists each server budget once, by name", () => {
+    assert.deepEqual(
+        budgetChoices([
+            { name: "Personal", id: "local-1", groupId: "g1" }, // local copy of a synced budget
+            { name: "Personal", cloudFileId: "f1", groupId: "g1", state: "remote" },
+            { name: "Business", cloudFileId: "f2", groupId: "g2", state: "remote" },
+            { name: "Offline only", id: "local-2" }, // never synced: no sync id, can't be downloaded
+        ]),
+        [{ name: "Business", value: "g2" }, { name: "Personal", value: "g1" }]
+    );
+    assert.deepEqual(budgetChoices([]), []);
 });
 
 // --- applyPlaidChanges against a real (local, throwaway) Actual budget ------
