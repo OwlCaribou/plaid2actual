@@ -67,7 +67,7 @@ export function parseAppConfig(env) {
     const required = ["PLAID_CLIENT_ID", "PLAID_SECRET", "ACTUAL_SERVER_URL", "ACTUAL_SERVER_PASSWORD"];
     const missing = required.filter((key) => !appConfig[key]);
     if (missing.length) {
-        throw new ConfigError(`Missing environment variable(s): ${missing.join(", ")}. See .env.sample.`);
+        throw new ConfigError(`Missing environment variable(s): ${missing.join(", ")}. See the Parameters table in README.md.`);
     }
 
     if (!Number.isInteger(appConfig.APP_PORT) || appConfig.APP_PORT < 1 || appConfig.APP_PORT > 65535) {

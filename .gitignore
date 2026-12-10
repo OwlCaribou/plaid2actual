@@ -1,10 +1,9 @@
 # Dependencies
 node_modules/
 
-# Environment variable files (keep the sample)
+# Environment variable files
 .env
 .env.*
-!.env.sample
 
 # plaid2actual state: Actual's local budget cache, Docker config volume
 temp_data_actual/

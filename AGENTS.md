@@ -46,7 +46,7 @@ Update `README.md` when a change affects users, in particular:
 Keep these in sync with any parameter changes:
 
 - `docker-compose.yml` (documents required and optional env vars)
-- `.env.sample` (same variables, for running the script directly)
+- The **Parameters** table in `README.md` (the only other place variables are documented; there is no `.env.sample`)
 - `docker-entrypoint.sh`: with no arguments, it runs `import` every `SYNC_INTERVAL` minutes, and stops on exit code 2.
 - Configuration problems that retrying can't fix must throw `ConfigError` (exit code 2), so the Docker loop stops instead of retrying.
 - New files needed at runtime must be added to the `Dockerfile` `COPY` and the `.dockerignore` allowlist.

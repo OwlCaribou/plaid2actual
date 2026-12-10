@@ -69,7 +69,7 @@ docker run -d --restart unless-stopped -v plaid2actual-config:/config \
 ### Option 3: Node.js and cron
 
 1. Clone this repo (`git clone https://github.com/OwlCaribou/plaid2actual`) and run `npm ci`.
-2. Copy `.env.sample` to `.env` and fill it in.
+2. Create a `.env` file in the repo folder with the required variables from [Parameters](#parameters), one `NAME=value` per line (or set them in your shell). `PLAID_ENV` defaults to `sandbox` when running directly.
 3. Run `node index.js setup`.
 4. Run `node index.js import` whenever you want to sync, e.g. every 6 hours from crontab:
     - `0 */6 * * * cd /path/to/plaid2actual && /usr/bin/env node index.js import`
