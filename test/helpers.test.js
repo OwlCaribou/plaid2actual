@@ -87,11 +87,11 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
     const cases = [
         // [institution, accounts Link reports, expected]
         ["ins_9", [{ name: "Checking", mask: "1111" }], null],
-        ["ins_1", [{ name: "Checking", mask: "1111" }], { itemId: "a", reason: "same-account" }],
-        ["ins_1", [{ name: "Renamed", mask: "1111" }], { itemId: "a", reason: "same-account" }],
+        ["ins_1", [{ name: "Checking", mask: "1111" }], { itemId: "a", reason: "same-account", account: "Checking", previously: false }],
+        ["ins_1", [{ name: "Renamed", mask: "1111" }], { itemId: "a", reason: "same-account", account: "Checking", previously: false }],
         ["ins_1", [{ name: "Checking", mask: "2222" }], null], // same name, different mask: a different account
-        ["ins_1", [{ name: " CARD ", mask: "3333" }], { itemId: "a", reason: "same-account" }], // stored mask is null: names compared
-        ["ins_1", [{ name: "Checking", mask: null }], { itemId: "a", reason: "same-account" }],
+        ["ins_1", [{ name: " CARD ", mask: "3333" }], { itemId: "a", reason: "same-account", account: "Card", previously: false }], // stored mask is null: names compared
+        ["ins_1", [{ name: "Checking", mask: null }], { itemId: "a", reason: "same-account", account: "Checking", previously: false }],
         ["ins_1", [{ name: "Savings", mask: "9999" }], null],
         ["ins_1", [{ name: "", mask: "  " }], { itemId: "a", reason: "unverifiable" }],
         ["ins_1", [], { itemId: "a", reason: "unverifiable" }],
@@ -106,9 +106,15 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
     assert.deepEqual(findDuplicateItem(blind, "ins_1", [{ name: "Savings", mask: "9999" }]), { itemId: "a", reason: "unverifiable" });
     // Accounts a login shared before (Relink can stop sharing one) are still recognized.
     const relinked = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Checking", mask: "1111" }, { name: "Savings", mask: "4444" }] } }, accounts: { x: { itemId: "a", name: "Checking", mask: "1111" } } };
-    assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account" });
+    assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true });
     const noneNow = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Savings", mask: "4444" }] } }, accounts: {} };
-    assert.deepEqual(findDuplicateItem(noneNow, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account" });
+    assert.deepEqual(findDuplicateItem(noneNow, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true });
+    // The account that matched is named, and whether the login still shares it.
+    assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true });
+    assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Checking", mask: "1111" }]), { itemId: "a", reason: "same-account", account: "Checking", previously: false });
+    // A login sharing no accounts now still can't be compared with, whatever it shared before.
+    const sharedBefore = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Checking", mask: "1111" }] } }, accounts: {} };
+    assert.deepEqual(findDuplicateItem(sharedBefore, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "no-accounts" });
     // A linked bank that shares no accounts can't be compared with.
     assert.deepEqual(findDuplicateItem({ items: { a: { institutionId: "ins_1", accountsFetched: true } }, accounts: {} }, "ins_1", [{ name: "S", mask: "1" }]), { itemId: "a", reason: "no-accounts" });
 });

@@ -432,7 +432,9 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         if (duplicate) {
             const bank = state.items[duplicate.itemId].bank;
             const message = {
-                "same-account": `${bank} is already linked, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it.`,
+                "same-account": duplicate.previously
+                    ? `${bank} already shared "${duplicate.account}" through an earlier link and then stopped sharing it, so this login was refused and no connection was used. To import it, use Relink on ${bank} and share it again. If it's really a different login (for example a joint account under another name), unlink ${bank} first.`
+                    : `${bank} is already linked${duplicate.account ? ` (it shares "${duplicate.account}")` : ""}, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it.`,
                 "accounts-unknown": `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. Nothing was linked and no connection was used. Use Refresh accounts on ${bank} first; if it's the same login, use Relink instead.`,
                 "no-accounts": `${bank} is already linked but shares no accounts, so this login can't be checked against it. Nothing was linked and no connection was used. If it's the same login, use Relink on ${bank} to share its accounts; if not, unlink ${bank} first.`,
                 unverifiable: `This may be ${bank}, which is already linked: Plaid didn't share enough about the accounts to tell them apart. Nothing was linked and no connection was used. To log in to ${bank} again, use Relink on it.`,

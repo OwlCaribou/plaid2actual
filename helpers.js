@@ -83,7 +83,8 @@ const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerC
  * @param state the user's state for the Plaid environment ({items, accounts})
  * @param {string} institutionId from Link's metadata
  * @param {{name?: string|null, mask?: string|null}[]} incoming the accounts from Link's metadata
- * @returns {null | {itemId: string, reason: "same-account" | "accounts-unknown" | "no-accounts" | "unverifiable"}}
+ * @returns {null | {itemId: string, reason: "same-account" | "accounts-unknown" | "no-accounts" | "unverifiable", account?: string, previously?: boolean}}
+ *   `account` names the matching account, and `previously` says the login no longer shares it (Relink dropped it).
  */
 export function findDuplicateItem(state, institutionId, incoming) {
     const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId);
@@ -94,14 +95,21 @@ export function findDuplicateItem(state, institutionId, incoming) {
     const same = (a, b) => (a.mask && b.mask ? a.mask === b.mask : Boolean(a.name && b.name && a.name === b.name));
     let unverifiable = !linking.length || linking.some((a) => !a.mask && !a.name);
     for (const [itemId, item] of sameBank) {
-        // Its accounts now, plus any it shared before (Relink can stop sharing an account, which is still this login's).
-        const existing = [...Object.values(state.accounts).filter((a) => a.itemId === itemId), ...(item.knownAccounts ?? [])].map(key);
-        // Nothing to compare with: its accounts never loaded (Refresh accounts fixes that), or it shares none (only
-        // Relink, to share accounts, or unlinking it does).
+        const current = Object.values(state.accounts).filter((a) => a.itemId === itemId);
+        // Nothing to compare with: its accounts never loaded (Refresh accounts fixes that), or it shares none right
+        // now (only Relink, to share accounts, or unlinking it does). Accounts it shared before don't change that.
         if (item.accountsFetched === false) return { itemId, reason: "accounts-unknown" };
-        if (!existing.length) return { itemId, reason: "no-accounts" };
-        if (linking.some((a) => existing.some((b) => same(a, b)))) return { itemId, reason: "same-account" };
-        if (existing.some((b) => !b.mask && !b.name)) unverifiable = true;
+        if (!current.length) {
+            const before = (item.knownAccounts ?? []).find((b) => linking.some((a) => same(a, key(b))));
+            return { itemId, reason: before ? "same-account" : "no-accounts", ...(before ? { account: before.name ?? before.mask, previously: true } : {}) };
+        }
+        // Its accounts now, plus any it shared before (Relink can stop sharing an account, which is still this login's).
+        const now = current.map((a) => ({ a, previously: false }));
+        const earlier = (item.knownAccounts ?? []).map((a) => ({ a, previously: true }));
+        for (const { a: known, previously } of [...now, ...earlier]) {
+            if (linking.some((a) => same(a, key(known)))) return { itemId, reason: "same-account", account: known.name ?? known.mask ?? null, previously };
+        }
+        if (current.map(key).some((b) => !b.mask && !b.name)) unverifiable = true;
     }
     return unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null;
 }

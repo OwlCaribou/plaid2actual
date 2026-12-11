@@ -473,7 +473,7 @@ describe("banks", () => {
         assert.equal(dup.body.linked, false);
         assert.equal(dup.body.duplicate, true);
         assert.equal(dup.body.reason, "same-account");
-        assert.match(dup.body.message, /Test Bank is already linked, so it wasn't linked again and no connection was used/);
+        assert.match(dup.body.message, /Test Bank is already linked \(it shares "Plaid Checking"\), so it wasn't linked again and no connection was used/);
         assert.equal(ctx.plaid.calls.filter((c) => c.op === "exchange").length, 1, "no new Item was created");
     });
 
@@ -1229,6 +1229,7 @@ describe("never linking the same bank login twice", () => {
         const r = await exchange(ctx, { accounts: [{ name: "Plaid Card", mask: "2222" }] });
         assert.equal(r.body.reason, "same-account");
         assert.equal(exchanges(ctx), 1);
+        assert.match(r.body.message, /already shared "Plaid Card" through an earlier link and then stopped sharing it.*use Relink on Test Bank and share it again.*unlink Test Bank first/);
     });
 
     test("a linked bank that shares no accounts: another login there is refused, pointing to Relink", async () => {
