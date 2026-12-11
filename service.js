@@ -110,7 +110,7 @@ function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
                 ? `${bank} already shared ${account ? `"${account}"` : "an account like this one"} through an earlier link and then stopped sharing it, so this login was refused and no connection was used. To import it, use Relink on ${bank} and share it again. ${unlink}${unloaded}`
                 : `${bank} is already linked${account ? ` (it shares "${account}")` : ""}, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it. ${unlink}`;
         case "accounts-unknown":
-            return `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. ${refused} Use Refresh accounts on each ${bank} login on Banks first (it's free), then link again. If it's the same login, use Relink instead. ${unlink}`;
+            return `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. ${refused} Use Refresh accounts on each ${bank} login on Banks first (it's free), then link again. If it's the same login, use Relink instead. Don't unlink before refreshing. If it's still refused after that: ${unlink}`;
         case "no-accounts":
             return `${bank} is already linked but shares no accounts, so this login can't be checked against it. ${refused} If it's the same login, use Relink on ${bank} to share its accounts. ${unlink}`;
         default: // unverifiable

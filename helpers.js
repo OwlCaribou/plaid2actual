@@ -89,7 +89,7 @@ const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerC
 export function findDuplicateItem(state, institutionId, incoming) {
     // Sorted by id, so the result never depends on the order logins happen to be stored in. (Which login gets named
     // is arbitrary but stable; nothing relies on it being the oldest.)
-    const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId).sort(([a], [b]) => a.localeCompare(b));
+    const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     if (!sameBank.length) return null;
     const key = (a) => ({ mask: accountKey(a.mask), name: accountKey(a.name) });
     const linking = incoming.map(key);
@@ -111,8 +111,9 @@ export function findDuplicateItem(state, institutionId, incoming) {
         const current = Object.values(state.accounts).filter((a) => a.itemId === itemId);
         const earlier = item.knownAccounts ?? [];
         // Accounts a login shared before still count (Relink can stop sharing one; it's still this login's).
-        // Several accounts may match; name the first by label, so that doesn't depend on storage order either.
-        const first = (list) => list.filter(matches).sort((a, b) => String(label(a)).localeCompare(String(label(b))))[0];
+        // Several accounts may match; name the first by label (then mask), so that doesn't depend on storage order either.
+        const sortKey = (a) => `${label(a) ?? ""}\u0000${a.mask ?? ""}`;
+        const first = (list) => list.filter(matches).sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0))[0];
         const now = first(current);
         if (now) return { itemId, reason: "same-account", account: label(now), previously: false };
         const before = first(earlier);

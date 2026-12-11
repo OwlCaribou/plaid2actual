@@ -137,6 +137,11 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
         const r = findDuplicateItem({ items: { a: { institutionId: "ins_1", accountsFetched: true } }, accounts }, "ins_1", [{ name: "Savings", mask: "4444" }, { name: "Checking", mask: "1111" }]);
         assert.deepEqual(r, { itemId: "a", reason: "same-account", account: "Checking", previously: false });
     }
+    // Equal labels: the mask decides.
+    for (const accounts of [{ x: { itemId: "a", name: "Checking", mask: "2222" }, y: { itemId: "a", name: "Checking", mask: "1111" } }, { y: { itemId: "a", name: "Checking", mask: "1111" }, x: { itemId: "a", name: "Checking", mask: "2222" } }]) {
+        const r = findDuplicateItem({ items: { a: { institutionId: "ins_1", accountsFetched: true } }, accounts }, "ins_1", [{ name: "Checking", mask: "2222" }, { name: "Checking", mask: "1111" }]);
+        assert.deepEqual(r, { itemId: "a", reason: "same-account", account: "Checking", previously: false });
+    }
     // Whatever the storage order, the same answer comes back (including which login it names).
     const login = { loaded: { institutionId: "ins_1", accountsFetched: true }, unloaded: { institutionId: "ins_1", accountsFetched: false }, blank: { institutionId: "ins_1", accountsFetched: true } };
     const orderCases = [
