@@ -1229,7 +1229,27 @@ describe("never linking the same bank login twice", () => {
         const r = await exchange(ctx, { accounts: [{ name: "Plaid Card", mask: "2222" }] });
         assert.equal(r.body.reason, "same-account");
         assert.equal(exchanges(ctx), 1);
-        assert.match(r.body.message, /already shared "Plaid Card" through an earlier link and then stopped sharing it.*use Relink on Test Bank and share it again.*unlink Test Bank first/);
+        assert.match(r.body.message, /already shared "Plaid Card" through an earlier link and then stopped sharing it.*use Relink on Test Bank and share it again.*unlink Test Bank first\. Unlinking doesn't give the connection back/);
+    });
+
+    test("the refusal texts name the matching account, or say so when it has no name, and warn that unlinking costs a connection", async () => {
+        const ctx = await linked();
+        const current = await exchange(ctx, { accounts: [{ name: "Plaid Checking", mask: "1111" }] });
+        assert.match(current.body.message, /already linked \(it shares "Plaid Checking"\).*use Relink on it\. If it's really a different login .*unlink Test Bank first\. Unlinking doesn't give the connection back/);
+
+        const userId = ctx.db.read().users[0].id;
+        await ctx.db.update((d) => {
+            const item = d.data[userId].envs.production.items["item-1"];
+            for (const id of Object.keys(d.data[userId].envs.production.accounts ?? {})) delete d.data[userId].envs.production.accounts[id];
+            item.knownAccounts = [{ name: "", mask: "4444" }];
+        });
+        const blank = await exchange(ctx, { accounts: [{ name: "Anything", mask: "4444" }] });
+        assert.equal(blank.body.reason, "same-account");
+        assert.match(blank.body.message, /already shared "4444" through an earlier link/);
+        await ctx.db.update((d) => { d.data[userId].envs.production.items["item-1"].knownAccounts = [{ name: null, mask: null }]; });
+        const none = await exchange(ctx, { accounts: [{ name: "Anything", mask: "5555" }] });
+        assert.equal(none.body.reason, "no-accounts");
+        assert.match(none.body.message, /unlink Test Bank first\. Unlinking doesn't give the connection back/);
     });
 
     test("a linked bank that shares no accounts: another login there is refused, pointing to Relink", async () => {

@@ -110,7 +110,7 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
     const noneNow = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Savings", mask: "4444" }] } }, accounts: {} };
     assert.deepEqual(findDuplicateItem(noneNow, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true });
     // The account that matched is named, and whether the login still shares it.
-        assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Checking", mask: "1111" }]), { itemId: "a", reason: "same-account", account: "Checking", previously: false });
+    assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Checking", mask: "1111" }]), { itemId: "a", reason: "same-account", account: "Checking", previously: false });
     // A login sharing no accounts now still can't be compared with, whatever it shared before.
     const sharedBefore = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Checking", mask: "1111" }] } }, accounts: {} };
     assert.deepEqual(findDuplicateItem(sharedBefore, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "no-accounts" });
@@ -123,6 +123,9 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
     // An empty earlier name is labeled by its mask.
     const emptyName = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "", mask: "4444" }] } }, accounts: { x: { itemId: "a", name: "Checking", mask: "1111" } } };
     assert.deepEqual(findDuplicateItem(emptyName, "ins_1", [{ name: "Anything", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "4444", previously: true });
+    // A login whose accounts haven't loaded could be the real duplicate: it outranks a login that shared the account before.
+    const mixed = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Savings", mask: "4444" }] }, b: { institutionId: "ins_1", accountsFetched: false } }, accounts: {} };
+    assert.deepEqual(findDuplicateItem(mixed, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "b", reason: "accounts-unknown" });
     // Several logins at one bank: the most useful reason wins, whatever the order.
     const shared = { name: "Savings", mask: "4444" };
     for (const order of [["a", "b"], ["b", "a"]]) {

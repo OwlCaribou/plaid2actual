@@ -83,7 +83,7 @@ const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerC
  * @param state the user's state for the Plaid environment ({items, accounts})
  * @param {string} institutionId from Link's metadata
  * @param {{name?: string|null, mask?: string|null}[]} incoming the accounts from Link's metadata
- * @returns {null | {itemId: string, reason: "same-account" | "accounts-unknown" | "no-accounts" | "unverifiable", account?: string, previously?: boolean}}
+ * @returns {null | {itemId: string, reason: "same-account" | "accounts-unknown" | "no-accounts" | "unverifiable", account?: string | null, previously?: boolean}}
  *   `account` names the matching account, and `previously` says the login no longer shares it (Relink dropped it).
  */
 export function findDuplicateItem(state, institutionId, incoming) {
@@ -98,7 +98,8 @@ export function findDuplicateItem(state, institutionId, incoming) {
     const blank = (a) => { const k = key(a); return !k.mask && !k.name; };
 
     // Look at every login at this bank before choosing the reason, so the most useful one is given: a match with
-    // an account a login shares now beats one it shared before, which beats "can't tell".
+    // an account a login shares now beats everything; then a login whose accounts haven't loaded (it could still be
+    // the duplicate), then a match with one it shared before, then "shares none", then "can't tell".
     let previous = null;
     let unknown = null;
     let none = null;
@@ -117,5 +118,6 @@ export function findDuplicateItem(state, institutionId, incoming) {
         else if (!current.length) none ??= { itemId, reason: "no-accounts" };
         if ([...current, ...earlier].some(blank)) unverifiable = true;
     }
-    return previous ?? unknown ?? none ?? (unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null);
+    // A login whose accounts haven't loaded could still be the real duplicate, so it outranks an earlier match.
+    return unknown ?? previous ?? none ?? (unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null);
 }
