@@ -29,7 +29,8 @@ function bankStatus(bank) {
 
 export async function render(ctx) {
     const data = await api("GET", "/api/banks");
-    const plaidReady = (await api("GET", "/api/status")).plaidConfigured;
+    const status = await api("GET", "/api/status");
+    const plaidReady = status.plaidConfigured;
 
     if (!plaidReady) {
         return h("div", { style: "display:grid;gap:var(--s6)" },
@@ -59,13 +60,13 @@ export async function render(ctx) {
         });
     });
 
-    const bankCards = data.banks.map((bank) => renderBank(bank, data.env, ctx));
+    const bankCards = data.banks.map((bank) => renderBank(bank, ctx));
 
     return h("div", { style: "display:grid;gap:var(--s6)" },
         pageHeader("Banks", "Each bank login you link through Plaid. A login can include several accounts.", linkBtn),
-        data.env === "production"
-            ? callout("info", h("p", {}, "Each new bank login permanently uses one of your Plaid plan's connections, even if you unlink it later. Log in to each bank only once."))
-            : callout("warn", h("p", {}, h("strong", {}, "Sandbox: "), "these are Plaid's test banks. Log in with username ", h("code", {}, "user_good"), " and password ", h("code", {}, "pass_good"), ".")),
+        status.testMode
+            ? callout("warn", h("p", {}, h("strong", {}, "Test mode: "), "these are Plaid's test banks. Log in with username ", h("code", {}, "user_good"), " and password ", h("code", {}, "pass_good"), ". Test banks don't use any connections."))
+            : callout("info", h("p", {}, "Each new bank login permanently uses one of your Plaid plan's connections, even if you unlink it later. Log in to each bank only once.")),
         data.usage && card(usageMeter(data.usage)),
         bankCards.length
             ? h("div", { style: "display:grid;gap:var(--s4)" }, bankCards)
@@ -73,7 +74,7 @@ export async function render(ctx) {
         bankCards.length > 0 && h("p", { class: "muted" }, "Next: ", link("#mapping", "choose which Actual account each bank account imports into"), "."));
 }
 
-function renderBank(bank, env, ctx) {
+function renderBank(bank, ctx) {
     const relinkBtn = button(bank.needsRelink ? "Log in again" : "Relink", null, { kind: bank.needsRelink ? "primary" : "secondary" });
     relinkBtn.title = "Log in to this bank again through Plaid. Uses the same connection.";
     relinkBtn.addEventListener("click", () =>
@@ -108,7 +109,7 @@ function renderBank(bank, env, ctx) {
             title: `Unlink ${bank.bank}?`,
             body: [
                 h("p", {}, "plaid2actual stops importing from this bank and removes it from your Plaid account. Its account mappings are removed. Transactions already in Actual stay there."),
-                env === "production" && callout("warn", h("p", {}, h("strong", {}, "This does not free up a connection. "), "The bank keeps counting against your plan's limit, and linking it again later uses another connection.")),
+                callout("warn", h("p", {}, h("strong", {}, "This does not free up a connection. "), "The bank keeps counting against your plan's limit, and linking it again later uses another connection.")),
                 h("p", { class: "muted" }, "If the bank just needs you to log in again, use Relink instead."),
             ],
             acknowledge: "I understand this won't free up a connection, and I won't use this bank with plaid2actual again.",

@@ -6,7 +6,7 @@ import fastifyCookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import { createUserKeys, unlockUserKeys, SecretError } from "./secrets.js";
 import { createSessions, createThrottle } from "./auth.js";
-import { UserError, withDefaults, isReadyToSync } from "./service.js";
+import { UserError } from "./service.js";
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const MIN_PASSWORD = 10;
@@ -88,7 +88,7 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         const user = all.find((u) => u.id === userId);
         // locked: saved credentials are still encrypted (after a restart) and imports wait for a login.
         const owner = all[0];
-        const locked = Boolean(owner) && !keys.has(owner.id) && isReadyToSync(withDefaults(db.read().data[owner.id]));
+        const locked = Boolean(owner) && !keys.has(owner.id) && service.isReadyToSync(owner.id);
         return { setupRequired: all.length === 0, locked, user: user ? publicUser(user) : null };
     });
 

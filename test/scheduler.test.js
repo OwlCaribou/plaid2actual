@@ -1,16 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createScheduler } from "../scheduler.js";
+import { withDefaults, isReadyToSync } from "../service.js";
 
 const T0 = Date.parse("2025-07-01T12:00:00Z");
 const MIN = 60_000;
 
 /** A user record that is ready to sync (Plaid + Actual configured, one mapping). */
 const readyUser = (sync = {}) => ({
-    plaid: { env: "sandbox", clientId: "c", secret: "enc" },
+    plaid: { clientId: "c", secret: "enc" },
     actual: { serverUrl: "http://a", password: "enc", budgetId: "g1" },
     sync: { intervalMinutes: 60, lastRunAt: null, ...sync },
-    envs: { sandbox: { items: {}, accounts: {}, mappings: { a1: { plaidAccountId: "p1" } }, itemsCreated: [] } },
+    envs: { production: { items: {}, accounts: {}, mappings: { a1: { plaidAccountId: "p1" } }, itemsCreated: [] } },
 });
 
 function setup(data) {
@@ -21,6 +22,8 @@ function setup(data) {
     const service = {
         isRunning: (id) => running.has(id),
         isUnlocked: (id) => !locked.has(id),
+        // The real readiness check, on the test's data.
+        isReadyToSync: (id) => isReadyToSync(withDefaults(structuredClone(data[id]))),
         async importNow(userId, opts) {
             calls.push({ userId, opts, at: now });
             return { ok: true, errors: [] };
@@ -70,6 +73,7 @@ test("tick runs scheduled imports one user at a time and survives failures", asy
     const service = {
         isRunning: () => false,
         isUnlocked: () => true,
+        isReadyToSync: () => true,
         async importNow(userId, opts) {
             active++;
             maxActive = Math.max(maxActive, active);
@@ -99,6 +103,7 @@ test("a user whose import fails without being recorded waits a full interval bef
     const service = {
         isRunning: () => false,
         isUnlocked: () => true,
+        isReadyToSync: () => true,
         async importNow() {
             calls++;
             throw new Error("db write failed");

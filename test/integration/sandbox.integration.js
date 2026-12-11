@@ -50,7 +50,8 @@ const ok = (r, what) => {
 
 function boot() {
     const keys = createKeyring();
-    const service = createService({ db: ctx.db, keys, actual: ctx.runner });
+    // Sandbox is a test-only option of the service; the app itself always uses Production.
+    const service = createService({ db: ctx.db, keys, actual: ctx.runner, plaidEnv: "sandbox" });
     const app = buildApp({ db: ctx.db, keys, service });
     Object.assign(ctx, { keys, service, app, cookie: null });
 }
@@ -147,18 +148,18 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
     });
 
     test("Plaid settings are checked against the real Sandbox", async () => {
-        ok(await call("PUT", "/api/settings/plaid", { env: "sandbox", clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET, countryCodes: "US" }), "plaid settings");
+        ok(await call("PUT", "/api/settings/plaid", { clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET, countryCodes: "US" }), "plaid settings");
         const link = ok(await call("POST", "/api/plaid/link-token", { mode: "new", languages: ["en-US"] }), "link token");
         assert.match(link.linkToken, /^link-sandbox-/);
     });
 
     test("a wrong Plaid secret gives a readable error with the environment hint", async () => {
-        ok(await call("PUT", "/api/settings/plaid", { env: "sandbox", clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: "definitely-not-the-secret" }), "save wrong secret");
+        ok(await call("PUT", "/api/settings/plaid", { clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: "definitely-not-the-secret" }), "save wrong secret");
         const r = await call("POST", "/api/plaid/link-token", { mode: "new" });
         assert.equal(r.status, 502);
         assert.match(r.body.error, /INVALID_API_KEYS|INVALID_FIELD/);
         assert.ok(!JSON.stringify(r.body).includes(env.PLAID_SANDBOX_SECRET));
-        ok(await call("PUT", "/api/settings/plaid", { env: "sandbox", clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET }), "restore secret");
+        ok(await call("PUT", "/api/settings/plaid", { clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET }), "restore secret");
     });
 
     test("Actual settings connect to the real server and pick the budget", async () => {

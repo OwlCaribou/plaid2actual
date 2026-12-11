@@ -31,7 +31,7 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 2. Start it: `docker compose up -d`
 3. Open http://localhost:3000 and **create your password**. There is only one account, and **there is no password reset**: the password is the only key to your saved credentials, so store it somewhere safe.
 4. In the app:
-   1. **Plaid settings**: your Plaid client ID and secret from [Developers → Keys](https://dashboard.plaid.com/developers/keys), and the environment. Each environment has its own secret: use Production for real banks, or Sandbox to try things out with Plaid's test banks (username `user_good`, password `pass_good`).
+   1. **Plaid settings**: your Plaid client ID and your **Production** secret from [Developers → Keys](https://dashboard.plaid.com/developers/keys). plaid2actual always uses your real banks.
    2. **Actual settings**: your Actual server's URL (as reachable from the container, e.g. `http://actual_server:5006` on the same Docker network) and password, then pick the budget.
    3. **Banks**: link your banks.
    4. **Account mapping**: choose which Actual account each bank account imports into (create the accounts in Actual first).

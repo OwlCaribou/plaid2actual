@@ -12,6 +12,7 @@ export class UserError extends Error {
     }
 }
 
+/** Plaid environments the service can use. Users always get Production; Sandbox is for tests only. */
 const PLAID_ENVS = ["sandbox", "production"];
 /** Days of history to request when a bank is first linked: Plaid's maximum. Imports can use `since` to trim it. */
 const DAYS_REQUESTED = 730;
@@ -21,7 +22,7 @@ export const DEFAULT_SYNC_INTERVAL = 360;
 
 /** Fill in defaults for a user's record in the database (mutates and returns it). */
 export function withDefaults(user = {}) {
-    user.plaid = { env: "", clientId: "", secret: "", countryCodes: ["US"], itemLimit: 10, redirectUri: "", ...user.plaid };
+    user.plaid = { clientId: "", secret: "", countryCodes: ["US"], itemLimit: 10, redirectUri: "", ...user.plaid };
     user.actual = { serverUrl: "", password: "", encryptionPassword: "", budgetId: "", budgetName: "", ...user.actual };
     user.sync = { intervalMinutes: DEFAULT_SYNC_INTERVAL, lastRunAt: null, ...user.sync };
     user.envs ??= {};
@@ -46,12 +47,12 @@ function resetForNewBudget(user) {
     }
 }
 
-export const isPlaidConfigured = (user) => Boolean(user.plaid.env && user.plaid.clientId && user.plaid.secret);
+export const isPlaidConfigured = (user) => Boolean(user.plaid.clientId && user.plaid.secret);
 export const isActualConfigured = (user) => Boolean(user.actual.serverUrl && user.actual.password && user.actual.budgetId);
 
 /** Ready for scheduled imports: both services configured and at least one account mapped. */
-export function isReadyToSync(user) {
-    return isPlaidConfigured(user) && isActualConfigured(user) && Object.keys(envState(user, user.plaid.env).mappings).length > 0;
+export function isReadyToSync(user, plaidEnv = "production") {
+    return isPlaidConfigured(user) && isActualConfigured(user) && Object.keys(envState(user, plaidEnv).mappings).length > 0;
 }
 
 const isHttpUrl = (s) => {
@@ -71,9 +72,12 @@ const isHttpUrl = (s) => {
  *   actual: ReturnType<typeof import("./actual.js").createActualRunner>,
  *   plaidFactory?: typeof createPlaidClient,
  *   clock?: () => Date,
+ *   plaidEnv?: "production" | "sandbox",
  * }} deps
  */
-export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date() }) {
+export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = "production" }) {
+    // Always Production for users. Only tests pass "sandbox" (there is deliberately no setting or env var for it).
+    if (!PLAID_ENVS.includes(plaidEnv)) throw new Error(`Unknown Plaid environment: ${plaidEnv}`);
     const running = new Set();
 
     const readUser = (userId) => withDefaults(structuredClone(db.read().data[userId]));
@@ -92,7 +96,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
 
     function plaidFor(user, cipher) {
         if (!isPlaidConfigured(user)) throw new UserError("Set up your Plaid settings first.");
-        return plaidFactory({ env: user.plaid.env, clientId: user.plaid.clientId, secret: cipher.decrypt(user.plaid.secret) });
+        return plaidFactory({ env: plaidEnv, clientId: user.plaid.clientId, secret: cipher.decrypt(user.plaid.secret) });
     }
 
     function actualCreds(user, cipher, { needBudget = true } = {}) {
@@ -119,7 +123,6 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     function getPlaidSettings(userId) {
         const { plaid } = readUser(userId);
         return {
-            env: plaid.env,
             clientId: plaid.clientId,
             hasSecret: Boolean(plaid.secret),
             countryCodes: plaid.countryCodes,
@@ -130,8 +133,6 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
 
     async function updatePlaidSettings(userId, input = {}) {
         const cipher = keyFor(userId);
-        const env = String(input.env ?? "").trim().toLowerCase();
-        if (!PLAID_ENVS.includes(env)) throw new UserError("Environment must be Sandbox or Production.");
         const clientId = String(input.clientId ?? "").trim();
         if (!clientId) throw new UserError("Client ID is required.");
         const countryCodes = (Array.isArray(input.countryCodes) ? input.countryCodes : String(input.countryCodes ?? "US").split(","))
@@ -150,12 +151,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         await updateUser(userId, (user) => {
             const secret = String(input.secret ?? "");
             if (!secret && !user.plaid.secret) throw new UserError("Secret is required.");
-            // Plaid has a separate secret per environment, so switching needs the other one.
-            if (!secret && env !== user.plaid.env) {
-                throw new UserError(`Enter your ${env === "production" ? "Production" : "Sandbox"} secret: each environment has its own.`);
-            }
             user.plaid = {
-                env,
                 clientId,
                 // Write-only: an empty field keeps the stored secret.
                 secret: secret ? cipher.encrypt(secret) : user.plaid.secret,
@@ -244,17 +240,14 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     // --- Banks ----------------------------------------------------------------------------------
 
     function usageFor(user, state) {
-        return user.plaid.env === "production" ? itemUsage(state.itemsCreated.length, user.plaid.itemLimit) : null;
+        return plaidEnv === "production" ? itemUsage(state.itemsCreated.length, user.plaid.itemLimit) : null;
     }
 
     function listBanks(userId) {
         const user = readUser(userId);
-        const env = user.plaid.env;
-        if (!env) return { env, usage: null, banks: [] };
-        const state = envState(user, env);
+        const state = envState(user, plaidEnv);
         const mappedTo = Object.fromEntries(Object.entries(state.mappings).map(([actualId, m]) => [m.plaidAccountId, actualId]));
         return {
-            env,
             usage: usageFor(user, state),
             banks: Object.entries(state.items).map(([itemId, item]) => ({
                 itemId,
@@ -278,7 +271,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const cipher = keyFor(userId);
         const user = readUser(userId);
         const plaid = plaidFor(user, cipher);
-        const state = envState(user, user.plaid.env);
+        const state = envState(user, plaidEnv);
         const request = {
             user: { client_user_id: userId },
             client_name: "plaid2actual",
@@ -300,7 +293,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             const { link_token } = await plaid.link.createToken(request);
             return { linkToken: link_token };
         } catch (e) {
-            throw external(e, user.plaid.env);
+            throw external(e, plaidEnv);
         }
     }
 
@@ -312,7 +305,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const cipher = keyFor(userId);
         const user = readUser(userId);
         const plaid = plaidFor(user, cipher);
-        const env = user.plaid.env;
+        const env = plaidEnv;
         const stored = envState(user, env).items[itemId];
         if (!stored) throw new UserError("That bank isn't linked.", 404);
 
@@ -364,7 +357,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const masks = new Set(accountMasks.filter(Boolean));
         const user = readUser(userId);
         const plaid = plaidFor(user, cipher);
-        const env = user.plaid.env;
+        const env = plaidEnv;
         const state = envState(user, env);
 
         // Accounts without a mask can't be told apart, so they never count as duplicates.
@@ -429,7 +422,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             throw new UserError("Unlinking doesn't free up a connection. Confirm with confirmNoRefund: true to unlink anyway.");
         }
         const user = readUser(userId);
-        const env = user.plaid.env;
+        const env = plaidEnv;
         const item = envState(user, env).items[itemId];
         if (!item) throw new UserError("That bank isn't linked.", 404);
 
@@ -474,9 +467,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
 
     function getMappings(userId) {
         const user = readUser(userId);
-        if (!user.plaid.env) return {};
         return Object.fromEntries(
-            Object.entries(envState(user, user.plaid.env).mappings).map(([actualId, m]) => [actualId, m.plaidAccountId])
+            Object.entries(envState(user, plaidEnv).mappings).map(([actualId, m]) => [actualId, m.plaidAccountId])
         );
     }
 
@@ -486,8 +478,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             throw new UserError("Mappings must be an object of Actual account id → Plaid account id.");
         }
         await updateUser(userId, (user) => {
-            if (!user.plaid.env) throw new UserError("Set up your Plaid settings first.");
-            const state = envState(user, user.plaid.env);
+            const state = envState(user, plaidEnv);
             const next = {};
             const used = new Set();
             for (const [actualId, plaidAccountId] of Object.entries(mappings)) {
@@ -521,7 +512,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             // be decrypted) is recorded as a failed run so it shows up in the app and the schedule moves on.
             if (!(e instanceof UserError)) {
                 const at = clock().toISOString();
-                const run = { id: crypto.randomUUID(), at, trigger, env: null, since: since ?? null, ok: false, accounts: [], errors: [e.message], notes: [] };
+                const run = { id: crypto.randomUUID(), at, trigger, since: since ?? null, ok: false, accounts: [], errors: [e.message], notes: [] };
                 await updateUser(userId, (u) => {
                     u.runs = [run, ...u.runs].slice(0, MAX_RUNS);
                     u.sync.lastRunAt = at;
@@ -538,7 +529,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const user = readUser(userId);
         const plaid = plaidFor(user, cipher);
         const creds = actualCreds(user, cipher);
-        const env = user.plaid.env;
+        const env = plaidEnv;
         const state = envState(user, env);
 
         let groups = [...mappingsByItem(state)];
@@ -549,7 +540,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             if (!groups.length) throw new UserError("That Actual account isn't mapped.", 404);
         }
 
-        const run = { id: crypto.randomUUID(), at: clock().toISOString(), trigger, env, since: since ?? null, ok: true, accounts: [], errors: [], notes: [] };
+        const run = { id: crypto.randomUUID(), at: clock().toISOString(), trigger, since: since ?? null, ok: true, accounts: [], errors: [], notes: [] };
         const itemResults = new Map(); // itemId → {updates} | {error}
 
         for (const [itemId] of groups) {
@@ -623,7 +614,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const user = readUser(userId);
         const plaid = plaidFor(user, cipher);
         const creds = actualCreds(user, cipher);
-        const env = user.plaid.env;
+        const env = plaidEnv;
         const state = envState(user, env);
 
         const plaidAccounts = new Map(); // itemId → accounts | Error
@@ -672,21 +663,21 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     /** Summary for the overview page. */
     function status(userId) {
         const user = readUser(userId);
-        const env = user.plaid.env;
-        const state = env ? envState(user, env) : { items: {}, mappings: {}, itemsCreated: [] };
+        const state = envState(user, plaidEnv);
         const lastRunAt = user.sync.lastRunAt;
         return {
-            env,
+            // Local test mode (Plaid Sandbox), so the UI can say so on every page.
+            testMode: plaidEnv === "sandbox",
             plaidConfigured: isPlaidConfigured(user),
             actualConfigured: isActualConfigured(user),
             banks: Object.keys(state.items).length,
             mappings: Object.keys(state.mappings).length,
-            usage: env ? usageFor(user, state) : null,
+            usage: usageFor(user, state),
             needsRelink: Object.entries(state.items)
                 .filter(([, i]) => RELINK_ERROR_CODES.has(i.lastError?.code))
                 .map(([itemId, i]) => ({ itemId, bank: i.bank })),
             lastRun: user.runs[0] ?? null,
-            nextRunAt: isReadyToSync(user)
+            nextRunAt: isReadyToSync(user, plaidEnv)
                 ? new Date((lastRunAt ? Date.parse(lastRunAt) : clock().getTime()) + (lastRunAt ? user.sync.intervalMinutes * 60_000 : 0)).toISOString()
                 : null,
             running: running.has(userId),
@@ -717,5 +708,6 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         status,
         isRunning: (userId) => running.has(userId),
         isUnlocked: (userId) => keys.has(userId),
+        isReadyToSync: (userId) => isReadyToSync(readUser(userId), plaidEnv),
     };
 }

@@ -125,7 +125,7 @@ const tx = (id, account_id, date, amount, extra = {}) => ({
 
 // --- App helpers --------------------------------------------------------------------------------
 
-async function makeApp() {
+async function makeApp({ plaidEnv = "production" } = {}) {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "p2a-server-")), "db.json");
     const db = await openDb(file);
     const plaid = fakePlaid();
@@ -134,7 +134,7 @@ async function makeApp() {
     // A "process": its own keyring and session key, like one run of the container.
     const boot = async () => {
         const keys = createKeyring();
-        const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock });
+        const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock, plaidEnv });
         const app = buildApp({ db, keys, service, clock });
         await app.ready();
         return { keys, service, app };
@@ -179,9 +179,9 @@ async function signUp(ctx, password = "correct horse battery") {
     return r;
 }
 
-async function configure(ctx, { env = "sandbox" } = {}) {
+async function configure(ctx) {
     await signUp(ctx);
-    let r = await ctx.call("PUT", "/api/settings/plaid", { env, clientId: "client-1", secret: PLAID_SECRET, countryCodes: "US, CA" });
+    let r = await ctx.call("PUT", "/api/settings/plaid", { clientId: "client-1", secret: PLAID_SECRET, countryCodes: "US, CA" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006/", password: ACTUAL_PASSWORD });
     assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -327,37 +327,37 @@ describe("settings", () => {
         const ctx = await makeApp();
         await signUp(ctx);
         assert.deepEqual((await ctx.call("GET", "/api/settings/plaid")).body, {
-            env: "", clientId: "", hasSecret: false, countryCodes: ["US"], itemLimit: 10, redirectUri: "",
+            clientId: "", hasSecret: false, countryCodes: ["US"], itemLimit: 10, redirectUri: "",
         });
 
         for (const [body, pattern] of [
-            [{ env: "development", clientId: "c", secret: "s" }, /Sandbox or Production/],
-            [{ env: "sandbox", clientId: "", secret: "s" }, /Client ID/],
-            [{ env: "sandbox", clientId: "c" }, /Secret is required/],
-            [{ env: "sandbox", clientId: "c", secret: "s", countryCodes: "USA" }, /two-letter/],
-            [{ env: "sandbox", clientId: "c", secret: "s", itemLimit: 0 }, /-1 for unlimited/],
-            [{ env: "sandbox", clientId: "c", secret: "s", redirectUri: "http://x" }, /https/],
+            [{ clientId: "", secret: "s" }, /Client ID/],
+            [{ clientId: "c" }, /Secret is required/],
+            [{ clientId: "c", secret: "s", countryCodes: "USA" }, /two-letter/],
+            [{ clientId: "c", secret: "s", itemLimit: 0 }, /-1 for unlimited/],
+            [{ clientId: "c", secret: "s", redirectUri: "http://x" }, /https/],
         ]) {
             const r = await ctx.call("PUT", "/api/settings/plaid", body);
             assert.equal(r.status, 400, JSON.stringify(body));
             assert.match(r.body.error, pattern);
         }
 
-        const r = await ctx.call("PUT", "/api/settings/plaid", { env: "Production", clientId: "client-1", secret: PLAID_SECRET, countryCodes: ["us", "ca"], itemLimit: -1 });
+        const r = await ctx.call("PUT", "/api/settings/plaid", { clientId: "client-1", secret: PLAID_SECRET, countryCodes: ["us", "ca"], itemLimit: -1 });
         assert.equal(r.status, 200);
-        assert.deepEqual(r.body, { env: "production", clientId: "client-1", hasSecret: true, countryCodes: ["US", "CA"], itemLimit: -1, redirectUri: "" });
+        assert.deepEqual(r.body, { clientId: "client-1", hasSecret: true, countryCodes: ["US", "CA"], itemLimit: -1, redirectUri: "" });
         assert.ok(!ctx.raw().includes(PLAID_SECRET), "secret is encrypted on disk");
 
-        // An empty secret keeps the stored one...
-        assert.equal((await ctx.call("PUT", "/api/settings/plaid", { env: "production", clientId: "client-2", secret: "" })).status, 200);
+        // An empty secret keeps the stored one.
+        assert.equal((await ctx.call("PUT", "/api/settings/plaid", { clientId: "client-2", secret: "" })).status, 200);
         await ctx.call("POST", "/api/plaid/link-token", { mode: "new" });
         assert.deepEqual(ctx.plaid.settings.at(-1), { env: "production", clientId: "client-2", secret: PLAID_SECRET });
 
-        // ...but not when switching environments, since each has its own secret.
-        const switched = await ctx.call("PUT", "/api/settings/plaid", { env: "sandbox", clientId: "client-2", secret: "" });
-        assert.equal(switched.status, 400);
-        assert.match(switched.body.error, /Sandbox secret/);
-        assert.equal((await ctx.call("GET", "/api/settings/plaid")).body.env, "production");
+        // Users can't pick an environment: an env field is ignored and Plaid is always Production.
+        await ctx.call("PUT", "/api/settings/plaid", { env: "sandbox", clientId: "client-3", secret: "" });
+        assert.equal((await ctx.call("GET", "/api/settings/plaid")).body.env, undefined);
+        await ctx.call("POST", "/api/plaid/link-token", { mode: "new" });
+        assert.equal(ctx.plaid.settings.at(-1).env, "production");
+        assert.equal((await ctx.call("GET", "/api/status")).body.testMode, false);
     });
 
     test("Actual settings: validated, passwords write-only, and a new server clears the budget", async () => {
@@ -442,7 +442,7 @@ describe("banks", () => {
 
     test("Plaid API errors are readable and hint at a mismatched secret", async () => {
         const ctx = await makeApp();
-        await configure(ctx, { env: "production" });
+        await configure(ctx);
         ctx.plaid.linkError = plaidError("INVALID_API_KEYS", "invalid secret");
         const r = await ctx.call("POST", "/api/plaid/link-token", { mode: "new" });
         assert.equal(r.status, 502);
@@ -451,14 +451,13 @@ describe("banks", () => {
 
     test("linking stores the bank with an encrypted token, counts the connection, and blocks duplicates", async () => {
         const ctx = await makeApp();
-        await configure(ctx, { env: "production" });
-        await ctx.call("PUT", "/api/settings/plaid", { env: "production", clientId: "client-1", itemLimit: 2 });
+        await configure(ctx);
+        await ctx.call("PUT", "/api/settings/plaid", { clientId: "client-1", itemLimit: 2 });
 
         assert.deepEqual(await linkBank(ctx), { linked: true, itemId: "item-1", bank: "Test Bank", accounts: 2 });
         assert.ok(!ctx.raw().includes(ACCESS_TOKEN), "access token is encrypted on disk");
 
         const banks = (await ctx.call("GET", "/api/banks")).body;
-        assert.equal(banks.env, "production");
         assert.deepEqual(banks.usage, { used: 1, limit: 2, remaining: 1, level: "ok" });
         assert.equal(banks.banks.length, 1);
         assert.deepEqual(banks.banks[0].accounts.map((a) => [a.id, a.name, a.mask, a.mappedTo]), [["acc-chk", "Plaid Checking", "1111", null], ["acc-card", "Plaid Card", "2222", null]]);
@@ -468,16 +467,17 @@ describe("banks", () => {
         assert.equal(ctx.plaid.calls.filter((c) => c.op === "exchange").length, 1, "no new Item was created");
     });
 
-    test("sandbox banks don't count against the connection limit", async () => {
-        const ctx = await makeApp();
+    test("Sandbox banks (tests only) don't count against the connection limit", async () => {
+        const ctx = await makeApp({ plaidEnv: "sandbox" });
         await configure(ctx);
         await linkBank(ctx);
         assert.equal((await ctx.call("GET", "/api/banks")).body.usage, null);
+        assert.equal((await ctx.call("GET", "/api/status")).body.testMode, true, "the UI shows its test-mode banner");
     });
 
     test("unlinking needs explicit confirmation, removes mappings, and still counts the connection", async () => {
         const ctx = await makeApp();
-        await configure(ctx, { env: "production" });
+        await configure(ctx);
         const { itemId } = await linkBank(ctx);
         await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
 
@@ -554,14 +554,14 @@ describe("import", () => {
 
         let status = (await ctx.call("GET", "/api/status")).body;
         assert.equal(status.lastRun.id, r.body.id);
-        assert.equal(ctx.db.read().data[ctx.db.read().users[0].id].envs.sandbox.items[itemId].cursor, "cur-1");
+        assert.equal(ctx.db.read().data[ctx.db.read().users[0].id].envs.production.items[itemId].cursor, "cur-1");
 
         // Next run: the bank needs a new login. Nothing imported, cursor unchanged, flagged for relink.
         ctx.plaid.syncPages["cur-1"] = plaidError("ITEM_LOGIN_REQUIRED", "login required");
         r = await ctx.call("POST", "/api/import", {});
         assert.equal(r.body.ok, false);
         assert.match(r.body.errors[0], /Test Bank: ITEM_LOGIN_REQUIRED/);
-        const item = () => ctx.db.read().data[ctx.db.read().users[0].id].envs.sandbox.items[itemId];
+        const item = () => ctx.db.read().data[ctx.db.read().users[0].id].envs.production.items[itemId];
         assert.equal(item().cursor, "cur-1");
         status = (await ctx.call("GET", "/api/status")).body;
         assert.deepEqual(status.needsRelink, [{ itemId, bank: "Test Bank" }]);
@@ -597,7 +597,7 @@ describe("import", () => {
         const ctx = await makeApp();
         await signUp(ctx);
         assert.match((await ctx.call("POST", "/api/import", {})).body.error, /Plaid settings/);
-        await ctx.call("PUT", "/api/settings/plaid", { env: "sandbox", clientId: "c", secret: "s" });
+        await ctx.call("PUT", "/api/settings/plaid", { clientId: "c", secret: "s" });
         assert.match((await ctx.call("POST", "/api/import", {})).body.error, /Actual settings/);
         await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", password: "p" });
         assert.match((await ctx.call("POST", "/api/import", {})).body.error, /budget/);
@@ -651,8 +651,8 @@ describe("review fixes", () => {
         const { itemId } = await linkBank(ctx);
         await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
         const userId = ctx.db.read().users[0].id;
-        const state = () => ctx.db.read().data[userId].envs.sandbox;
-        await ctx.db.update((d) => { d.data[userId].envs.sandbox.items[itemId].cursor = "cur-9"; });
+        const state = () => ctx.db.read().data[userId].envs.production;
+        await ctx.db.update((d) => { d.data[userId].envs.production.items[itemId].cursor = "cur-9"; });
 
         // Re-selecting the same budget changes nothing.
         await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" });
@@ -667,7 +667,7 @@ describe("review fixes", () => {
 
     test("if loading accounts fails after linking, the bank is kept (with its token) and can be refreshed", async () => {
         const ctx = await makeApp();
-        await configure(ctx, { env: "production" });
+        await configure(ctx);
         ctx.plaid.accountsError = plaidError("INTERNAL_SERVER_ERROR", "try again");
         const r = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "p", institutionId: "ins_1", institutionName: "Test Bank", accountMasks: ["1111"] });
         assert.equal(r.status, 200);
@@ -734,7 +734,7 @@ describe("review fixes", () => {
         }
         assert.equal(r.body.ok, false);
         assert.match(r.body.errors.join(), /invalid transaction/);
-        assert.equal(ctx.db.read().data[ctx.db.read().users[0].id].envs.sandbox.items[itemId].cursor, null, "cursor not advanced");
+        assert.equal(ctx.db.read().data[ctx.db.read().users[0].id].envs.production.items[itemId].cursor, null, "cursor not advanced");
     });
 
     test("an import that fails unexpectedly is recorded as a failed run", async () => {
@@ -759,7 +759,7 @@ describe("review fixes", () => {
         await configure(ctx);
         const { itemId } = await linkBank(ctx);
         const userId = ctx.db.read().users[0].id;
-        await ctx.db.update((d) => { d.data[userId].envs.sandbox.items[itemId].lastError = { code: "ITEM_LOGIN_REQUIRED", message: "login", at: "x" }; });
+        await ctx.db.update((d) => { d.data[userId].envs.production.items[itemId].lastError = { code: "ITEM_LOGIN_REQUIRED", message: "login", at: "x" }; });
         ctx.plaid.accountsError = plaidError("RATE_LIMIT_EXCEEDED", "slow down");
         const r = await ctx.call("POST", `/api/banks/${itemId}/relinked`, {});
         assert.equal(r.status, 502);

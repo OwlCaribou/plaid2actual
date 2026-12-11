@@ -65,7 +65,7 @@ export async function render(ctx) {
                     h("span", { class: "checklist__mark", "aria-hidden": "true" }, s.done ? "✓" : String(i + 1)),
                     h("span", { class: "checklist__text" }, s.done ? s.text : link(s.href, s.text), s.done ? h("span", { class: "visually-hidden" }, " (done)") : null)))))),
         h("div", { class: "grid" }, lastCard, nextCard, banksCard),
-        status.usage && section("Plaid connections", "Every bank login you link in Production uses one connection, permanently.", card(usageMeter(status.usage))),
+        status.usage && section("Plaid connections", "Every bank login you link uses one connection, permanently.", card(usageMeter(status.usage))),
         last && !last.ok && section("Errors in the last import", null,
             callout("danger", h("ul", { class: "run-errors" }, last.errors.map((e) => h("li", {}, e))), link("#sync", "See import history"))));
 }

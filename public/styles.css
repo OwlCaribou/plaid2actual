@@ -75,6 +75,12 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
 
 .boot { display: grid; place-items: center; min-height: 100%; padding: var(--s6) max(16px, env(safe-area-inset-left, 0px)); color: var(--muted); }
 
+.test-banner {
+    padding: var(--s2) max(16px, env(safe-area-inset-right, 0px)) var(--s2) max(16px, env(safe-area-inset-left, 0px));
+    background: var(--warn-soft); color: var(--fg); border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+    font-size: 0.9rem; text-align: center;
+}
+
 /* --- Layout ---------------------------------------------------------------------------------- */
 
 .layout {
@@ -93,8 +99,6 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
 .sidebar .sidebar__menu { display: none; }
 .sidebar__foot { margin-top: auto; display: grid; gap: var(--s3); }
 .sidebar__foot .btn { justify-content: flex-start; padding: 0 var(--s3); }
-.sidebar__env { padding: 0 var(--s3); }
-.sidebar__env { display: flex; align-items: center; justify-content: space-between; font-size: 0.85rem; }
 
 .wordmark { font-weight: 700; font-size: 1.1rem; letter-spacing: -0.02em; color: var(--fg); text-decoration: none; }
 .wordmark__arrow { color: var(--accent); margin: 0 2px; }
@@ -110,9 +114,6 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
 .nav__link[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
 .nav__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
 
-.env-badge { font-size: 0.75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
-.env-badge--production { background: var(--ok-soft); color: var(--ok); }
-.env-badge--sandbox { background: var(--warn-soft); color: var(--warn); }
 
 .main {
     min-width: 0;

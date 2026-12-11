@@ -1,4 +1,4 @@
-import { withDefaults, isReadyToSync } from "./service.js";
+import { withDefaults } from "./service.js";
 
 /**
  * Runs each user's import every `sync.intervalMinutes`. Users are processed one at a time; the Actual runner
@@ -6,7 +6,7 @@ import { withDefaults, isReadyToSync } from "./service.js";
  *
  * @param {{
  *   db: { read(): any },
- *   service: { importNow(userId: string, opts: object): Promise<any>, isRunning(userId: string): boolean, isUnlocked(userId: string): boolean },
+ *   service: { importNow(userId: string, opts: object): Promise<any>, isRunning(userId: string): boolean, isUnlocked(userId: string): boolean, isReadyToSync(userId: string): boolean },
  *   clock?: () => Date,
  *   tickMs?: number,
  *   log?: Pick<Console, "log" | "error">,
@@ -27,7 +27,7 @@ export function createScheduler({ db, service, clock = () => new Date(), tickMs 
         return Object.entries(db.read().data)
             .filter(([userId, raw]) => {
                 const user = withDefaults(raw);
-                if (!isReadyToSync(user) || service.isRunning(userId)) return false;
+                if (!service.isReadyToSync(userId) || service.isRunning(userId)) return false;
                 if (!service.isUnlocked(userId)) {
                     if (!warnedLocked.has(userId)) {
                         warnedLocked.add(userId);

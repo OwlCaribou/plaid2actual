@@ -4,9 +4,10 @@
 #
 # Then:
 #   1. http://localhost:5006 → set an Actual password, create a budget and an account or two.
-#   2. http://localhost:3000 → create your plaid2actual password, enter your Plaid Sandbox keys.
+#   2. http://localhost:3000 → create your plaid2actual password, enter your Plaid client ID and Sandbox secret.
 #   3. Actual settings → server URL http://actual:5006 and the password from step 1, then pick the budget.
-#   4. Banks → Link a bank (user_good / pass_good), map accounts, Import now.
+#   4. Banks → Link a bank (user_good / pass_good), map accounts, Import now. Sandbox banks and transactions
+#      are fake and don't use any of your Plaid connections.
 #
 # Start over: docker compose -f docker-compose.test.yml down && rm -rf ./test-data
 services:
@@ -19,6 +20,8 @@ services:
     depends_on:
       - actual
     environment:
+      # Test mode: Plaid Sandbox (fake banks) instead of Production. Only for this test setup.
+      - PLAID2ACTUAL_TEST_PLAID_ENV=sandbox
       # Your timezone, from the IANA database, e.g. America/Chicago
       # (https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List)
       - TZ=

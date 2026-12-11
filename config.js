@@ -19,3 +19,14 @@ export function configDir(env = process.env) {
     }
     return dir;
 }
+
+/**
+ * Plaid environment. Always Production for users; PLAID2ACTUAL_TEST_PLAID_ENV=sandbox (set only by
+ * docker-compose.test.yml, deliberately undocumented) switches to Plaid's test banks for local testing.
+ */
+export function plaidEnvFromEnv(env = process.env) {
+    const value = env.PLAID2ACTUAL_TEST_PLAID_ENV;
+    if (!value) return "production";
+    if (value !== "sandbox") throw new ConfigError(`PLAID2ACTUAL_TEST_PLAID_ENV can only be "sandbox" (got "${value}")`);
+    return "sandbox";
+}

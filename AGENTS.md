@@ -36,6 +36,7 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 - Every new access token permanently counts against the Trial plan's Item limit, and `/item/remove` does not give it back. Never add flows that create Items when an existing one could be reused. Re-authentication goes through Link update mode.
 - Usage is tracked per user and environment in `itemsCreated` (recorded the moment a public token is exchanged) and compared to the user's connection limit (`-1` = unlimited). Never remove ids from `itemsCreated`, including on unlink.
 - Unlinking must keep requiring `confirmNoRefund: true` (server-side), because it doesn't free up a connection.
+- Users always get Plaid Production: there is no environment setting or UI for Sandbox. Tests use Sandbox through `createService({ plaidEnv: "sandbox" })`, and local test setups through `PLAID2ACTUAL_TEST_PLAID_ENV=sandbox` (set only in `docker-compose.test.yml`; deliberately not in the README or `docker-compose.yml`). In that mode the UI shows a test-mode banner on every page. Never expose either option to users.
 - Don't call per-request billed endpoints (`/accounts/balance/get`, `/transactions/refresh`) implicitly.
 - Never log access tokens, secrets or full Plaid error objects (their request config includes the secret). Use `describeError`.
 
@@ -70,7 +71,7 @@ Keep these in sync with any parameter changes:
 
 - `docker-compose.yml` (documents required and optional env vars)
 - The **Parameters** table in `README.md` (the only other place variables are documented)
-- Startup configuration problems (the config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app; there are no user environment variables besides `DEBUG`.
+- Startup configuration problems (the config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app; there are no user environment variables besides `DEBUG` (`PLAID2ACTUAL_TEST_PLAID_ENV` is a test-only exception, see Plaid usage).
 - New files needed at runtime must be added to the `Dockerfile` `COPY` and the `.dockerignore` allowlist.
 
 plaid2actual only supports running in Docker. `PLAID2ACTUAL_CONFIG_DIR` is set to `/config` by the `Dockerfile`, and the app refuses to start without it. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`. Tests set it to a temp dir. Don't add ways to run the app outside the container (env files, configurable ports). Keep environment variables to a minimum; settings belong in the app.

@@ -1,7 +1,7 @@
 /** Account mapping: which bank account imports into which Actual account. */
 import { h } from "../lib/dom.js";
 import { api } from "../lib/api.js";
-import { pageHeader, card, emptyState, errorSlot, busy, toast, callout } from "../lib/ui.js";
+import { pageHeader, card, emptyState, errorSlot, busy, toast } from "../lib/ui.js";
 import { mask } from "../lib/format.js";
 
 export async function render(ctx) {
@@ -90,7 +90,6 @@ export async function render(ctx) {
     const unmapped = plaidAccounts.filter((a) => !Object.values(mappings).includes(a.id)).length;
     return h("div", { style: "display:grid;gap:var(--s6)" },
         pageHeader("Account mapping", "Choose which Actual account each bank account imports into. Bank accounts that aren't chosen are not imported."),
-        status.env === "sandbox" && callout("warn", h("p", {}, "You're using Plaid Sandbox, so these are test transactions. Map them to test accounts, not your real ones.")),
         unmapped > 0 && h("p", { class: "muted" }, `${unmapped} bank account${unmapped === 1 ? " isn't" : "s aren't"} imported yet.`),
         form);
 }

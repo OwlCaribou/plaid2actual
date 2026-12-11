@@ -16,7 +16,7 @@ const PAGES = [
 ];
 
 const root = document.getElementById("app");
-let shell = null; // { main, nav, envBadge, banksDot }
+let shell = null; // { main, nav, banksDot, testBanner }
 let renderToken = 0;
 
 function currentPage() {
@@ -29,14 +29,13 @@ export function navigate(id) {
     else location.hash = id;
 }
 
-/** Update the sidebar's environment badge and attention dot from /api/status. */
+/** Update the sidebar's attention dot and the test-mode banner from /api/status. */
 async function refreshShell() {
     if (!shell) return;
     try {
         const status = await api("GET", "/api/status");
-        shell.envBadge.textContent = status.env === "production" ? "Production" : status.env === "sandbox" ? "Sandbox" : "Not set up";
-        shell.envBadge.className = `env-badge env-badge--${status.env || "none"}`;
         shell.banksDot.hidden = !status.needsRelink.length;
+        shell.testBanner.hidden = !status.testMode;
     } catch {
         // The page itself will show the problem.
     }
@@ -53,7 +52,9 @@ async function logout() {
 
 function buildShell() {
     const main = h("main", { class: "main", id: "main", tabindex: "-1" });
-    const envBadge = h("span", { class: "env-badge" }, "…");
+    const testBanner = h("div", { class: "test-banner", role: "note", hidden: true },
+        h("strong", {}, "Test mode: Plaid Sandbox. "),
+        "Banks are Plaid's test banks (log in with user_good / pass_good) and every transaction is fake. Don't import into your real budget.");
     const banksDot = h("span", { class: "nav__dot", title: "A bank needs attention", hidden: true });
     const menuButton = h("button", { class: "sidebar__menu btn btn--ghost", type: "button", "aria-expanded": "false", "aria-controls": "nav" }, "Menu");
 
@@ -82,7 +83,6 @@ function buildShell() {
             menuButton),
         nav,
         h("div", { class: "sidebar__foot" },
-            h("div", { class: "sidebar__env" }, h("span", { class: "muted" }, "Plaid"), envBadge),
             h("button", { class: "btn btn--ghost", type: "button", onClick: logout }, "Log out")));
 
     // The skip link moves focus itself: changing the hash would navigate.
@@ -91,8 +91,8 @@ function buildShell() {
         e.preventDefault();
         main.focus();
     });
-    mount(root, skip, h("div", { class: "layout" }, sidebar, main));
-    shell = { main, nav, envBadge, banksDot };
+    mount(root, skip, testBanner, h("div", { class: "layout" }, sidebar, main));
+    shell = { main, nav, banksDot, testBanner };
 }
 
 async function route() {
