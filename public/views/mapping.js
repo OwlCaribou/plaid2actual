@@ -72,15 +72,18 @@ export async function render(ctx) {
             }
             // Keep the saved date for the same bank account; a new choice starts from the suggestion.
             const keep = saved?.plaidAccountId === chosen.id;
-            // Moving a bank account away from a closed or deleted account: its history is there, not here, so the
-            // start date comes from the old account. Its last day is included (late transactions from that day
-            // aren't lost); duplicates from that one day may need deleting.
+            // Moving a bank account away from a closed or deleted account: its history is there (and maybe partly
+            // here already), so the start date is the newest transaction in either. That day is included, so late
+            // transactions from it aren't lost; duplicates from that one day may need deleting.
             const from = keep ? null : listed.find((a) => (a.closed || a.missing) && mappings[a.id]?.plaidAccountId === chosen.id);
             if (from) {
-                dateInput.value = from.lastTransactionDate ?? "";
-                mount(startCell, dateInput, h("div", { class: "field__hint" }, from.missing
-                    ? "Moving from a deleted account: set this to the date of its last transaction you still have, or history is imported again."
-                    : `Moving from "${from.name}": filled in with the date of its last transaction. After Re-import history, delete any duplicates from that day, and any pending transactions left in "${from.name}".`));
+                dateInput.value = [from.lastTransactionDate, acct.lastTransactionDate].filter(Boolean).sort().at(-1) ?? "";
+                const old = from.missing ? "the deleted account" : `"${from.name}"`;
+                mount(startCell, dateInput, h("div", { class: "field__hint" },
+                    from.missing
+                        ? "Moving from a deleted account: check that this is the date of its last transaction you still have, or history is imported again. "
+                        : `Moving from ${old}: filled in with the newest transaction date in it or in this account. `,
+                    `After Re-import history, delete any duplicates from that day. A pending transaction left in ${old} can be deleted once its posted version shows up here.`));
                 return;
             }
             dateInput.value = keep ? (saved.startDate ?? "") : (acct.suggestedStartDate ?? "");

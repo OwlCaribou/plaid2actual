@@ -20,9 +20,9 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
    - Sync progress is only saved after Actual has synced, so a failed run is simply retried next time.
    - Transactions you've **reconciled** (locked) in Actual are never changed or deleted by an import.
    - A bank account mapped to an Actual account you closed or deleted is skipped (the bank's other accounts keep importing), and the import says so. Its transactions aren't imported while it's skipped. To get them:
-     1. On **Account mapping**, set the closed or deleted account's row to **Not imported**, and choose the bank account on an open account's row. Its start date is filled in with the date of the last transaction in the closed account (for a deleted account, enter the date of the last transaction you still have), so history you already have isn't copied again.
+     1. On **Account mapping**, set the closed or deleted account's row to **Not imported**, and choose the bank account on an open account's row. Its start date is filled in with the newest transaction date in the closed account or the open one (for a deleted account, check it's the date of the last transaction you still have), so history you already have isn't copied again.
      2. Save, then click **Re-import history** on the bank. Changing the mapping alone doesn't bring the missed transactions back.
-     3. Delete any duplicates from that start date (it's included, so late transactions from that day aren't lost), and any pending transactions left in the old account: if they posted while it was skipped, the posted versions are now in the new account.
+     3. Delete any duplicates from that start date (it's included, so late transactions from that day aren't lost). A pending transaction left in the old account can be deleted once its posted version shows up in the new one; if it doesn't (it posted with a date before the start date), keep the pending one.
 
      Re-import history covers all of the bank's accounts: transactions you deleted from its other accounts can come back too.
 

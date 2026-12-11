@@ -495,11 +495,14 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             return await actual.withBudget(userId, actualCreds(user, cipher), async (api) => {
                 // Closed accounts are included (marked), so mappings to them can be seen and removed.
                 const accounts = await api.getAccounts();
+                const tomorrow = dayAfter(clock().toISOString().slice(0, 10));
                 const result = [];
                 for (const a of accounts) {
                     // The account's newest transaction: importing should start the day after it, to avoid duplicates.
+                    // Future-dated entries (planned by hand) are ignored: a start date after them would drop real
+                    // bank transactions. Tomorrow allows for time zones.
                     const { data } = await api.aqlQuery(
-                        api.q("transactions").filter({ account: a.id }).select(["date"]).orderBy({ date: "desc" }).limit(1)
+                        api.q("transactions").filter({ account: a.id, date: { $lte: tomorrow } }).select(["date"]).orderBy({ date: "desc" }).limit(1)
                     );
                     const lastTransactionDate = data[0]?.date ?? null;
                     result.push({
@@ -643,7 +646,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                             // (change the mapping, then Re-import history), which the note explains.
                             if (!target || target.closed) {
                                 const bankAccount = state.accounts[plaidAccountId]?.name ?? "A bank account";
-                                run.notes.push(`Skipped ${bankAccount}: its Actual account ${target ? `"${target.name}" is closed` : "was deleted"}, so its transactions aren't imported. To get them: on Account mapping, set that account's row to Not imported and choose ${bankAccount} on an open account's row (its start date is filled in with the old account's last transaction date), save, then click Re-import history on the bank. Then delete any duplicates from that day, and any pending transactions left in the old account. Changing the mapping alone doesn't bring the transactions back, and transactions you deleted from the bank's other accounts can come back too.`);
+                                run.notes.push(`Skipped ${bankAccount}: its Actual account ${target ? `"${target.name}" is closed` : "was deleted"}, so its transactions aren't imported. To get them: on Account mapping, set that account's row to Not imported and choose ${bankAccount} on an open account's row (its start date is filled in with the old account's last transaction date), save, then click Re-import history on the bank. Then delete any duplicates from that day. A pending transaction left in the old account can be deleted once its posted version shows up in the new one. Changing the mapping alone doesn't bring the transactions back, and transactions you deleted from the bank's other accounts can come back too.`);
                                 continue;
                             }
                             const name = target.name;

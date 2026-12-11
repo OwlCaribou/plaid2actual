@@ -1073,7 +1073,7 @@ describe("bank accounts mapped to closed or deleted Actual accounts", () => {
         const note = run.notes.join(" ");
         assert.match(note, /Skipped Plaid Card: its Actual account "Old Card \d+" is closed, so its transactions aren't imported\./);
         assert.match(note, /set that account's row to Not imported and choose Plaid Card on an open account's row/);
-        assert.match(note, /then click Re-import history on the bank\. Then delete any duplicates from that day, and any pending transactions left in the old account\./);
+        assert.match(note, /then click Re-import history on the bank\. Then delete any duplicates from that day\. A pending transaction left in the old account can be deleted once its posted version shows up in the new one\./);
         assert.match(note, /Changing the mapping alone doesn't bring the transactions back/);
         assert.match(note, /deleted from the bank's other accounts can come back/);
         assert.equal(itemOf(ctx).cursor, "sk-1", "the bank moved on");
@@ -1115,5 +1115,18 @@ describe("bank accounts mapped to closed or deleted Actual accounts", () => {
         const listed = (await ctx.call("GET", "/api/actual/accounts")).body.find((a) => a.id === skippedTarget);
         assert.equal(listed.closed, true);
         assert.equal(listed.lastTransactionDate, "2025-01-02", "the mapping page prefills a moved bank account's start date from it");
+    });
+
+    test("an account's newest transaction date ignores future-dated entries, so start dates don't skip real ones", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const acct = await actual.createAccount({ name: `Future ${Date.now()}`, offbudget: false }, 0);
+        await actual.importTransactions(acct, [
+            { date: "2025-02-01", amount: 100, imported_id: `fut-${acct}-1` },
+            { date: "2099-12-31", amount: -100, imported_id: `fut-${acct}-2` },
+        ]);
+        const listed = (await ctx.call("GET", "/api/actual/accounts")).body.find((a) => a.id === acct);
+        assert.equal(listed.lastTransactionDate, "2025-02-01");
+        assert.equal(listed.suggestedStartDate, "2025-02-02");
     });
 });
