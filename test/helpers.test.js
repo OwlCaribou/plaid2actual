@@ -74,3 +74,36 @@ for (const [input, expected] of [
         assert.equal(linkLanguage(input), expected);
     });
 }
+
+test("findDuplicateItem refuses anything that may be an already linked login", async () => {
+    const { findDuplicateItem } = await import("../helpers.js");
+    const state = {
+        items: { a: { institutionId: "ins_1", accountsFetched: true }, b: { institutionId: "ins_2", accountsFetched: false } },
+        accounts: {
+            x: { itemId: "a", name: "Checking", mask: "1111" },
+            y: { itemId: "a", name: "Card", mask: null },
+        },
+    };
+    const cases = [
+        // [institution, accounts Link reports, expected]
+        ["ins_9", [{ name: "Checking", mask: "1111" }], null],
+        ["ins_1", [{ name: "Checking", mask: "1111" }], { itemId: "a", reason: "same-account" }],
+        ["ins_1", [{ name: "Renamed", mask: "1111" }], { itemId: "a", reason: "same-account" }],
+        ["ins_1", [{ name: "Checking", mask: "2222" }], null], // same name, different mask: a different account
+        ["ins_1", [{ name: " CARD ", mask: "3333" }], { itemId: "a", reason: "same-account" }], // stored mask is null: names compared
+        ["ins_1", [{ name: "Checking", mask: null }], { itemId: "a", reason: "same-account" }],
+        ["ins_1", [{ name: "Savings", mask: "9999" }], null],
+        ["ins_1", [{ name: "", mask: "  " }], { itemId: "a", reason: "unverifiable" }],
+        ["ins_1", [], { itemId: "a", reason: "unverifiable" }],
+        ["ins_2", [{ name: "Anything", mask: "5555" }], { itemId: "b", reason: "accounts-unknown" }],
+    ];
+    for (const [institutionId, accounts, expected] of cases) {
+        assert.deepEqual(findDuplicateItem(state, institutionId, accounts), expected, JSON.stringify([institutionId, accounts]));
+    }
+
+    // Stored accounts that can't be identified make any other login at that bank unverifiable.
+    const blind = { items: { a: { institutionId: "ins_1" } }, accounts: { x: { itemId: "a", name: null, mask: null } } };
+    assert.deepEqual(findDuplicateItem(blind, "ins_1", [{ name: "Savings", mask: "9999" }]), { itemId: "a", reason: "unverifiable" });
+    // A linked bank with no stored accounts can't be compared with.
+    assert.deepEqual(findDuplicateItem({ items: { a: { institutionId: "ins_1" } }, accounts: {} }, "ins_1", [{ name: "S", mask: "1" }]), { itemId: "a", reason: "accounts-unknown" });
+});

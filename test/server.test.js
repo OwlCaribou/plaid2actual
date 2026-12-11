@@ -189,8 +189,11 @@ async function configure(ctx) {
     assert.equal(r.status, 200, JSON.stringify(r.body));
 }
 
+/** The accounts Plaid Link reports for the fake bank (matching fakePlaid's accounts). */
+const LINK_ACCOUNTS = [{ name: "Plaid Checking", mask: "1111" }, { name: "Plaid Card", mask: "2222" }];
+
 async function linkBank(ctx) {
-    const r = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "public-1", institutionId: "ins_1", accountMasks: ["1111", "2222"] });
+    const r = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "public-1", institutionId: "ins_1", accounts: LINK_ACCOUNTS });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     return r.body;
 }
@@ -462,8 +465,11 @@ describe("banks", () => {
         assert.equal(banks.banks.length, 1);
         assert.deepEqual(banks.banks[0].accounts.map((a) => [a.id, a.name, a.mask, a.mappedTo]), [["acc-chk", "Plaid Checking", "1111", null], ["acc-card", "Plaid Card", "2222", null]]);
 
-        const dup = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "public-2", institutionId: "ins_1", accountMasks: ["1111"] });
-        assert.deepEqual(dup.body, { linked: false, duplicate: true, bank: "Test Bank" });
+        const dup = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "public-2", institutionId: "ins_1", accounts: [{ name: "Plaid Checking", mask: "1111" }] });
+        assert.equal(dup.body.linked, false);
+        assert.equal(dup.body.duplicate, true);
+        assert.equal(dup.body.reason, "same-account");
+        assert.match(dup.body.message, /Test Bank is already linked, so it wasn't linked again and no connection was used/);
         assert.equal(ctx.plaid.calls.filter((c) => c.op === "exchange").length, 1, "no new Item was created");
     });
 
@@ -668,7 +674,7 @@ describe("review fixes", () => {
         const ctx = await makeApp();
         await configure(ctx);
         ctx.plaid.accountsError = plaidError("INTERNAL_SERVER_ERROR", "try again");
-        const r = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "p", institutionId: "ins_1", institutionName: "Test Bank", accountMasks: ["1111"] });
+        const r = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "p", institutionId: "ins_1", institutionName: "Test Bank", accounts: [{ name: "Plaid Checking", mask: "1111" }] });
         assert.equal(r.status, 200);
         assert.equal(r.body.linked, true);
         assert.match(r.body.warning, /Refresh accounts/);
@@ -699,24 +705,18 @@ describe("review fixes", () => {
         assert.deepEqual((await ctx.call("GET", "/api/mappings")).body, { [checking]: { plaidAccountId: "acc-chk", startDate: null } });
     });
 
-    for (const [name, accountMasks] of [["null", null], ["an object", { a: 1 }], ["numbers", [1111]]]) {
-        test(`exchange rejects accountMasks that are ${name}`, async () => {
+    for (const [name, accounts] of [
+        ["missing", undefined], ["null", null], ["an object", { a: 1 }], ["masks as numbers", [{ name: "x", mask: 1111 }]],
+        ["plain strings", ["1111"]], ["null entries", [null]], ["over 100", Array.from({ length: 101 }, () => ({ name: "x", mask: "1" }))],
+    ]) {
+        test(`exchange rejects accounts that are ${name}, before creating anything`, async () => {
             const ctx = await makeApp();
             await configure(ctx);
-            const r = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "p", institutionId: "ins_1", accountMasks });
+            const r = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "p", institutionId: "ins_1", accounts });
             assert.equal(r.status, 400);
             assert.equal(ctx.plaid.calls.filter((c) => c.op === "exchange").length, 0);
         });
     }
-
-    test("accounts without a mask never count as duplicates", async () => {
-        const ctx = await makeApp();
-        await configure(ctx);
-        ctx.plaid.accounts = [{ account_id: "acc-x", name: "No mask", mask: null, type: "depository", subtype: "checking", balances: {} }];
-        await linkBank(ctx);
-        const r = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "p2", institutionId: "ins_1", accountMasks: [null] });
-        assert.equal(r.body.linked, true);
-    });
 
     test("transactions Actual rejects are fetched again next time", async () => {
         const ctx = await makeApp();
@@ -1136,3 +1136,125 @@ describe("bank accounts mapped to closed or deleted Actual accounts", () => {
         assert.equal(listed.lastImportedDate, "2025-02-10");
     });
 });
+
+describe("never linking the same bank login twice", () => {
+    const exchanges = (ctx) => ctx.plaid.calls.filter((c) => c.op === "exchange").length;
+    const exchange = (ctx, body) => ctx.call("POST", "/api/plaid/exchange", { publicToken: `p-${Math.random()}`, institutionId: "ins_1", institutionName: "Test Bank", ...body });
+    const usage = async (ctx) => (await ctx.call("GET", "/api/banks")).body.usage.used;
+
+    async function linked() {
+        const ctx = await makeApp();
+        await configure(ctx);
+        await linkBank(ctx);
+        return ctx;
+    }
+
+    // Each case: what Link reports for a second login at the same bank, and whether it's refused (and why).
+    const cases = [
+        ["the same accounts", LINK_ACCOUNTS, "same-account"],
+        ["one of the same accounts", [{ name: "Plaid Card", mask: "2222" }], "same-account"],
+        ["a known account among new ones", [{ name: "Savings", mask: "9999" }, { name: "Plaid Checking", mask: "1111" }], "same-account"],
+        ["the same mask under another name (Plaid renamed it)", [{ name: "Everyday Checking", mask: "1111" }], "same-account"],
+        ["the same name, no mask", [{ name: "plaid checking ", mask: null }], "same-account"],
+        ["an account with neither name nor mask", [{ name: "Savings", mask: "9999" }, { name: null, mask: null }], "unverifiable"],
+        ["no accounts at all", [], "unverifiable"],
+        ["only new accounts (another login at the same bank)", [{ name: "Savings", mask: "9999" }], null],
+    ];
+    for (const [name, accounts, reason] of cases) {
+        test(`a second login reporting ${name}: ${reason ? `refused (${reason})` : "allowed"}`, async () => {
+            const ctx = await linked();
+            const r = await exchange(ctx, { accounts });
+            assert.equal(r.status, 200, JSON.stringify(r.body));
+            if (reason) {
+                assert.equal(r.body.duplicate, true);
+                assert.equal(r.body.reason, reason);
+                assert.match(r.body.message, /no connection was used/);
+                assert.equal(exchanges(ctx), 1, "the public token was never exchanged");
+                assert.equal(await usage(ctx), 1, "no connection counted");
+            } else {
+                assert.equal(r.body.linked, true);
+                assert.equal(exchanges(ctx), 2);
+                assert.equal(await usage(ctx), 2);
+            }
+        });
+    }
+
+    test("a login at a different bank is allowed, even with the same masks", async () => {
+        const ctx = await linked();
+        const r = await exchange(ctx, { institutionId: "ins_2", accounts: LINK_ACCOUNTS });
+        assert.equal(r.body.linked, true);
+        assert.equal(exchanges(ctx), 2);
+    });
+
+    test("without an institution nothing is linked, since nothing can be compared", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        for (const institutionId of [undefined, null, "", 5]) {
+            const r = await exchange(ctx, { institutionId, accounts: LINK_ACCOUNTS });
+            assert.equal(r.status, 400);
+            assert.match(r.body.error, /didn't say which bank/);
+        }
+        assert.equal(exchanges(ctx), 0);
+    });
+
+    test("if the linked bank's accounts never loaded, another login there is refused until they do", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        ctx.plaid.accountsError = plaidError("INTERNAL_SERVER_ERROR");
+        const first = await exchange(ctx, { accounts: LINK_ACCOUNTS });
+        assert.equal(first.body.linked, true);
+        ctx.plaid.accountsError = null;
+
+        let r = await exchange(ctx, { accounts: [{ name: "Savings", mask: "9999" }] });
+        assert.equal(r.body.reason, "accounts-unknown");
+        assert.match(r.body.message, /Refresh accounts/);
+        assert.equal(exchanges(ctx), 1);
+
+        await ctx.call("POST", `/api/banks/${first.body.itemId}/refresh`, {});
+        r = await exchange(ctx, { accounts: [{ name: "Savings", mask: "9999" }] });
+        assert.equal(r.body.linked, true, "a different login, now that it can be checked");
+    });
+
+    test("two links of the same bank at once (double click, two tabs) create only one connection", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const results = await Promise.all([1, 2, 3].map(() => exchange(ctx, { accounts: LINK_ACCOUNTS })));
+        assert.deepEqual(results.map((r) => r.status), [200, 200, 200]);
+        assert.equal(results.filter((r) => r.body.linked).length, 1);
+        assert.equal(results.filter((r) => r.body.duplicate).length, 2);
+        assert.equal(exchanges(ctx), 1);
+        assert.equal(await usage(ctx), 1);
+        const userId = ctx.db.read().users[0].id;
+        assert.equal(Object.keys(ctx.db.read().data[userId].envs.production.items).length, 1);
+    });
+
+    test("a failed link doesn't block the next one", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        assert.equal((await exchange(ctx, { accounts: "nope" })).status, 400);
+        assert.equal((await exchange(ctx, { accounts: LINK_ACCOUNTS })).body.linked, true);
+    });
+
+    test("logging in to a linked bank again goes through Relink, which never creates a connection", async () => {
+        const ctx = await linked();
+        const { itemId } = (await ctx.call("GET", "/api/banks")).body.banks[0];
+        const token = await ctx.call("POST", "/api/plaid/link-token", { mode: "update", itemId });
+        assert.equal(token.status, 200);
+        const req = ctx.plaid.calls.filter((c) => c.op === "link").at(-1).req;
+        assert.ok(req.access_token, "update mode uses the existing login");
+        assert.equal(req.products, undefined);
+        await ctx.call("POST", `/api/banks/${itemId}/relinked`, {});
+        assert.equal(exchanges(ctx), 1);
+        assert.equal(await usage(ctx), 1);
+    });
+
+    test("Sandbox (tests only) checks duplicates the same way", async () => {
+        const ctx = await makeApp({ plaidEnv: "sandbox" });
+        await configure(ctx);
+        await linkBank(ctx);
+        const r = await exchange(ctx, { accounts: LINK_ACCOUNTS });
+        assert.equal(r.body.reason, "same-account");
+        assert.equal(exchanges(ctx), 1);
+    });
+});
+

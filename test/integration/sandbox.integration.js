@@ -177,7 +177,7 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
     });
 
     test("link a Sandbox bank and load its accounts", async () => {
-        const res = ok(await call("POST", "/api/plaid/exchange", { publicToken: await sandboxPublicToken(), institutionId: INSTITUTION, accountMasks: [] }), "exchange");
+        const res = ok(await call("POST", "/api/plaid/exchange", { publicToken: await sandboxPublicToken(), institutionId: INSTITUTION, accounts: [] }), "exchange");
         assert.equal(res.linked, true, JSON.stringify(res));
         assert.ok(res.accounts > 0);
         ctx.itemId = res.itemId;
@@ -203,9 +203,10 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
         const dup = ok(await call("POST", "/api/plaid/exchange", {
             publicToken: await sandboxPublicToken(),
             institutionId: INSTITUTION,
-            accountMasks: [ctx.plaidChecking.mask],
+            accounts: [{ name: ctx.plaidChecking.name, mask: ctx.plaidChecking.mask }],
         }), "duplicate exchange");
         assert.equal(dup.duplicate, true);
+        assert.equal(dup.reason, "same-account");
     });
 
     test("map Actual accounts to the bank's accounts", async () => {

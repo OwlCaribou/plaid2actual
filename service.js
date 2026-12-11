@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { createPlaidClient, syncItemTransactions, describeError, plaidErrorCode } from "./plaid.js";
 import { applyPlaidChanges, getBalance, ActualError } from "./actual.js";
-import { linkLanguage, mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, RELINK_ERROR_CODES } from "./helpers.js";
+import { linkLanguage, mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, findDuplicateItem, RELINK_ERROR_CODES } from "./helpers.js";
 
 /** A problem with the request or the user's setup, shown to the user as-is. */
 export class UserError extends Error {
@@ -94,6 +94,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     // Always Production for users. Only tests pass "sandbox" (there is deliberately no setting or env var for it).
     if (!PLAID_ENVS.includes(plaidEnv)) throw new Error(`Unknown Plaid environment: ${plaidEnv}`);
     const running = new Set();
+    const exchanges = new Map(); // userId → the last bank link (public token exchange) in progress
 
     const readUser = (userId) => withDefaults(structuredClone(db.read().data[userId]));
     const updateUser = (userId, fn) =>
@@ -369,24 +370,44 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     }
 
     /** Finish linking a new bank. Refuses accounts that are already linked, so a duplicate doesn't use a connection. */
-    async function exchangePublicToken(userId, { publicToken, institutionId, institutionName, accountMasks = [] } = {}) {
+    /**
+     * Link a new bank: exchange Link's public token for an access token. That exchange is what permanently uses a
+     * connection, so a bank login that is (or may be) already linked is refused before it. Exchanges run one at a
+     * time per user, so two at once (a double click, two tabs) can't both pass the check.
+     */
+    function exchangePublicToken(userId, input) {
+        const previous = exchanges.get(userId) ?? Promise.resolve();
+        const next = previous.then(() => exchangeOnce(userId, input));
+        exchanges.set(userId, next.catch(() => {}));
+        return next;
+    }
+
+    async function exchangeOnce(userId, { publicToken, institutionId, institutionName, accounts: linkAccounts } = {}) {
         const cipher = keyFor(userId);
         if (!publicToken || typeof publicToken !== "string") throw new UserError("publicToken is required.");
-        if (!Array.isArray(accountMasks) || accountMasks.some((m) => m != null && typeof m !== "string")) {
-            throw new UserError("accountMasks must be a list of account masks.");
+        const isText = (v) => v == null || typeof v === "string";
+        if (!Array.isArray(linkAccounts) || linkAccounts.length > 100
+            || linkAccounts.some((a) => !a || typeof a !== "object" || !isText(a.name) || !isText(a.mask))) {
+            throw new UserError("accounts must be a list of {name, mask}.");
         }
-        const masks = new Set(accountMasks.filter(Boolean));
+        // Without the institution, nothing can be compared: refuse rather than risk using a connection twice.
+        if (!institutionId || typeof institutionId !== "string") {
+            throw new UserError("Plaid didn't say which bank this is, so it wasn't linked and no connection was used. Try again.");
+        }
         const user = readUser(userId);
         const plaid = plaidFor(user, cipher);
         const env = plaidEnv;
         const state = envState(user, env);
 
-        // Accounts without a mask can't be told apart, so they never count as duplicates.
-        const duplicate = Object.values(state.accounts).find(
-            (a) => a.mask && masks.has(a.mask) && state.items[a.itemId]?.institutionId === institutionId
-        );
-        if (institutionId && duplicate) {
-            return { linked: false, duplicate: true, bank: state.items[duplicate.itemId].bank };
+        const duplicate = findDuplicateItem(state, institutionId, linkAccounts);
+        if (duplicate) {
+            const bank = state.items[duplicate.itemId].bank;
+            const message = {
+                "same-account": `${bank} is already linked, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it.`,
+                "accounts-unknown": `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. Nothing was linked and no connection was used. Use Refresh accounts on ${bank} first; if it's the same login, use Relink instead.`,
+                unverifiable: `This may be ${bank}, which is already linked: Plaid didn't share enough about the accounts to tell them apart. Nothing was linked and no connection was used. To log in to ${bank} again, use Relink on it.`,
+            }[duplicate.reason];
+            return { linked: false, duplicate: true, reason: duplicate.reason, bank, message };
         }
 
         let exchanged;

@@ -71,3 +71,34 @@ export function itemUsage(used, limit) {
 
 /** Plaid error codes that mean the user must log in to the bank again (fixed with Link update mode). */
 export const RELINK_ERROR_CODES = new Set(["ITEM_LOGIN_REQUIRED", "PENDING_EXPIRATION", "PENDING_DISCONNECT"]);
+
+const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerCase() : null);
+
+/**
+ * Whether a bank login that Plaid Link just finished is already linked. Checked before its public token is
+ * exchanged, because exchanging is what uses a connection (for good). Following Plaid's guidance, logins at the
+ * same institution are compared by their accounts' masks and names. Whenever it can't be ruled out, it counts as
+ * already linked: a wrongly refused link costs a retry, a wrongly allowed one costs a connection forever.
+ *
+ * @param state the user's state for the Plaid environment ({items, accounts})
+ * @param {string} institutionId from Link's metadata
+ * @param {{name?: string|null, mask?: string|null}[]} incoming the accounts from Link's metadata
+ * @returns {null | {itemId: string, reason: "same-account" | "accounts-unknown" | "unverifiable"}}
+ */
+export function findDuplicateItem(state, institutionId, incoming) {
+    const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId);
+    if (!sameBank.length) return null;
+    const key = (a) => ({ mask: accountKey(a.mask), name: accountKey(a.name) });
+    const linking = incoming.map(key);
+    // Two accounts are the same if their masks match; if either has no mask, if their names match.
+    const same = (a, b) => (a.mask && b.mask ? a.mask === b.mask : Boolean(a.name && b.name && a.name === b.name));
+    let unverifiable = !linking.length || linking.some((a) => !a.mask && !a.name);
+    for (const [itemId, item] of sameBank) {
+        const existing = Object.values(state.accounts).filter((a) => a.itemId === itemId).map(key);
+        // Its accounts never loaded: nothing to compare with.
+        if (item.accountsFetched === false || !existing.length) return { itemId, reason: "accounts-unknown" };
+        if (linking.some((a) => existing.some((b) => same(a, b)))) return { itemId, reason: "same-account" };
+        if (existing.some((b) => !b.mask && !b.name)) unverifiable = true;
+    }
+    return unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null;
+}

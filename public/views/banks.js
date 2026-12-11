@@ -48,6 +48,19 @@ export async function render(ctx) {
             });
             if (!ok) return;
         }
+        // The usual way to use a connection by mistake: logging in to an already linked bank again (say, after a
+        // password change) instead of using Relink. The server refuses logins it recognizes, but say it up front.
+        if (data.banks.length) {
+            const ok = await confirmDialog({
+                title: "Link a different bank?",
+                body: [
+                    h("p", {}, "Already linked: ", data.banks.map((b) => b.bank).join(", "), "."),
+                    h("p", {}, "To log in to one of these again (for example after a password change, or to share more accounts), choose Cancel and use Relink on it. Linking it again would use another connection, for good."),
+                ],
+                confirmLabel: "Link a different bank",
+            });
+            if (!ok) return;
+        }
         await busy(linkBtn, "Opening Plaid…", async () => {
             try {
                 const outcome = await connectBank({ mode: "new" });

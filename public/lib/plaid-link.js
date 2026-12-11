@@ -62,9 +62,9 @@ async function finish(pending, result) {
         publicToken,
         institutionId: metadata.institution?.institution_id ?? null,
         institutionName: metadata.institution?.name ?? null,
-        accountMasks: (metadata.accounts ?? []).map((a) => a.mask ?? null),
+        accounts: (metadata.accounts ?? []).map((a) => ({ name: a.name ?? null, mask: a.mask ?? null })),
     });
-    if (res.duplicate) return { message: `${res.bank} is already linked, so it was skipped. No connection was used.`, kind: "info" };
+    if (res.duplicate) return { message: res.message, kind: "info" };
     if (res.warning) return { message: res.warning, kind: "danger" };
     return { message: `Linked ${res.bank} (${plural(res.accounts, "account")}).`, kind: "ok" };
 }
