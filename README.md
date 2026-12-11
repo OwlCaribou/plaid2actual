@@ -19,7 +19,11 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
    - Each mapped account has a **start date**: imports skip new transactions dated before it, so history you already have in Actual isn't imported twice. It's suggested for you as the day after the account's newest transaction in Actual; leave it empty to get all the history Plaid has (up to 2 years).
    - Sync progress is only saved after Actual has synced, so a failed run is simply retried next time.
    - Transactions you've **reconciled** (locked) in Actual are never changed or deleted by an import.
-   - A bank account mapped to an Actual account you closed or deleted is skipped (the bank's other accounts keep importing), and the import says so. Its transactions aren't imported while it's skipped. To get them, point it at an open account on **Account mapping**, then click **Re-import history** on the bank: transactions already in Actual aren't duplicated, so only the missing ones come in.
+   - A bank account mapped to an Actual account you closed or deleted is skipped (the bank's other accounts keep importing), and the import says so. Its transactions aren't imported while it's skipped. To get them:
+     1. On **Account mapping**, point it at an open Actual account, and set its **start date to the day after its last transaction in Actual** (in the closed account, if it's moving), so history you already have isn't copied again.
+     2. Click **Re-import history** on the bank. Changing the mapping alone doesn't bring the missed transactions back.
+
+     Re-import history covers all of the bank's accounts: transactions you deleted from its other accounts can come back too.
 
 ## Prerequisites
 
@@ -41,7 +45,7 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 
 ### Importing history again
 
-To bring a bank's history in again (for example after clearing transactions in Actual), click **Re-import history** on the bank in **Banks**. The next import fetches its transactions from each account's start date again. Your mappings stay, and no Plaid connection is used. Transactions still in Actual aren't duplicated, since they're matched by their bank ID; only missing ones come back. Back up your budget first here too.
+To bring a bank's history in again (for example after clearing transactions in Actual), click **Re-import history** on the bank in **Banks**. The next import fetches its transactions from each account's start date again. Your mappings stay, and no Plaid connection is used. Transactions still in the same Actual account aren't duplicated, since they're matched by their bank ID; missing ones come back, including ones you deleted on purpose. If a bank account now imports into a different Actual account, set its start date first, or its history is copied again. Back up your budget first here too.
 
 `/config` holds your settings, linked banks and sync progress. Your Plaid and Actual credentials and bank access tokens are encrypted with a key that only your password can unlock; neither the password nor a hash of it is stored. plaid2actual also keeps no local copy of your budget: it downloads it for each import and deletes it afterwards, along with the Actual server's login token. So a copy of `/config` on its own is useless without the password.
 

@@ -67,7 +67,7 @@ export async function render(ctx) {
             }
             if (acct.missing || acct.closed) {
                 // Imports skip closed or deleted accounts; the only useful action here is removing the mapping.
-                mount(startCell, h("span", { class: "muted" }, "Skipped while the account is " + (acct.missing ? "deleted" : "closed") + ". Point this bank account at an open account (then use Re-import history on the bank to bring back what was missed), or choose Not imported."));
+                mount(startCell, h("span", { class: "muted" }, "Skipped while the account is " + (acct.missing ? "deleted" : "closed") + ". To get its transactions: choose an open account here, set the start date to the day after its last transaction in Actual, save, then click Re-import history on the bank. Or choose Not imported."));
                 return;
             }
             // Keep the saved date for the same bank account; a new choice starts from the suggestion.

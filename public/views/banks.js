@@ -110,7 +110,7 @@ function renderBank(bank, ctx) {
             title: `Re-import ${bank.bank}'s history?`,
             body: [
                 h("p", {}, "The next import fetches this bank's transactions again, starting from each account's start date on Account mapping. Your mappings stay, and no Plaid connection is used."),
-                h("p", {}, "Transactions still in Actual aren't duplicated: they're matched by their bank ID. Only missing ones, such as ones you deleted, come back."),
+                h("p", {}, "Transactions still in the same Actual account aren't duplicated: they're matched by their bank ID. Missing ones come back, including ones you deleted on purpose. A bank account now mapped to a different Actual account gets its history again from its start date, so check that date first."),
                 callout("warn", h("p", {}, h("strong", {}, "Back up your budget first: "), "in Actual, Settings → Export data. If anything imports wrongly, you can restore it.")),
             ],
             confirmLabel: "Re-import on next import",

@@ -1070,7 +1070,11 @@ describe("bank accounts mapped to closed or deleted Actual accounts", () => {
 
         const run = (await ctx.call("POST", "/api/import", {})).body;
         assert.deepEqual(run.accounts.map((a) => [a.name, a.added]), [["Checking", 1]]);
-        assert.match(run.notes.join(" "), /Skipped Plaid Card: its Actual account "Old Card \d+" is closed, so its transactions aren't imported\. To get them, point it at an open account on Account mapping, then click Re-import history on the bank\./);
+        const note = run.notes.join(" ");
+        assert.match(note, /Skipped Plaid Card: its Actual account "Old Card \d+" is closed, so its transactions aren't imported\./);
+        assert.match(note, /point it at an open account and set its start date to the day after its last transaction in Actual, then click Re-import history/);
+        assert.match(note, /Changing the mapping alone doesn't bring them back/);
+        assert.match(note, /deleted from the bank's other accounts can come back/);
         assert.equal(itemOf(ctx).cursor, "sk-1", "the bank moved on");
         assert.equal(itemOf(ctx).lastError, null, "old error cleared");
     });
