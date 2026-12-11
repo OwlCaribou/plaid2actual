@@ -9,14 +9,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # Also run before every Docker build (build.yml), which only pushes an image if these pass.
+  # Also run before every Docker build (build.yml), which only pushes an image if these pass. Deliberately no
+  # input to choose what to check out: these tests always run the commit of the run itself, so the sandbox
+  # environment's "main only" rule really limits the secrets to code on main.
   workflow_call:
-    inputs:
-      ref:
-        description: Branch or ref to test. Defaults to the ref that triggered the workflow
-        type: string
-        required: false
-        default: ''
 
 permissions:
   contents: read
@@ -33,7 +29,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Set up Node.js

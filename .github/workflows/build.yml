@@ -1,34 +1,38 @@
 name: Docker Build and Push
 
+# Tests, builds and pushes main as the dev image. Only main: the build runs the Sandbox integration tests,
+# and those must only ever run code from main (the sandbox environment's secrets are limited to main).
 on:
   workflow_dispatch:
-    inputs:
-      branch:
-        description: Branch to test, build, and push as the dev image
-        required: true
-        default: main
 
 jobs:
-  tests:
-    uses: ./.github/workflows/tests.yml
-    with:
-      ref: ${{ inputs.branch }}
+  only-main:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse anything but main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Docker builds run only from main (started from $GITHUB_REF)."
+          exit 1
 
-  # End-to-end tests against Plaid Sandbox and a real Actual server. They use the sandbox environment, so they
-  # wait for its required reviewer's approval, and the image is only pushed if they pass.
+  tests:
+    needs: only-main
+    uses: ./.github/workflows/tests.yml
+
+  # End-to-end tests against Plaid Sandbox and a real Actual server, on the same commit. They use the sandbox
+  # environment, so they wait for its required reviewer's approval, and the image is only pushed if they pass.
   integration:
     needs: tests
     uses: ./.github/workflows/integration.yml
-    with:
-      ref: ${{ inputs.branch }}
 
   build-and-push:
     needs: [tests, integration]
     runs-on: ubuntu-latest
     steps:
+      # The commit this workflow run was started on, the same one the tests ran against.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.branch }}
+          persist-credentials: false
 
       # The arm64 image runs `npm ci` during the build, which needs emulation on the amd64 runner
       - name: Set up QEMU
@@ -46,7 +50,6 @@ jobs:
       - name: Build and push Docker image
         uses: docker/build-push-action@v7.4.0
         with:
-          # Build from the checked out branch instead of the ref the workflow was started from
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
