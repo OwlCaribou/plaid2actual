@@ -247,10 +247,13 @@ td select { min-width: 220px; }
 
 .bank { display: grid; gap: var(--s4); }
 .bank__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); }
-.bank__title { display: flex; flex: 1 1 12rem; align-items: center; gap: var(--s3); min-width: 0; }
-/* A long bank name is cut short (full name on hover) so the buttons stay on the same line in every card. */
-.bank__title h2 { min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bank__title > :not(h2) { flex: none; white-space: nowrap; }
+.bank__title { display: flex; flex-wrap: wrap; flex: 1 1 12rem; align-items: center; gap: var(--s3); min-width: 0; }
+.bank__title h2 { min-width: 8ch; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* On wide screens a long bank name is cut short (full name on hover) so the title stays on one line; on narrow ones the chip and date wrap below it. */
+@media (min-width: 761px) {
+    .bank__title { flex-wrap: nowrap; }
+    .bank__title > :not(h2) { flex: none; white-space: nowrap; }
+}
 .bank__meta { color: var(--muted); font-size: 0.88rem; }
 .bank__actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-left: auto; }
 .accounts { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--border); }
