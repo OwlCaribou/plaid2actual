@@ -67,11 +67,22 @@ export async function render(ctx) {
             }
             if (acct.missing || acct.closed) {
                 // Imports skip closed or deleted accounts; the only useful action here is removing the mapping.
-                mount(startCell, h("span", { class: "muted" }, "Skipped while the account is " + (acct.missing ? "deleted" : "closed") + ". To get its transactions: choose an open account here, set the start date to the day after its last transaction in Actual, save, then click Re-import history on the bank. Or choose Not imported."));
+                mount(startCell, h("span", { class: "muted" }, "Skipped while the account is " + (acct.missing ? "deleted" : "closed") + ". To import this bank account elsewhere: set this row to Not imported, choose the bank account on an open account's row (its start date is filled in for you), save, then click Re-import history on the bank."));
                 return;
             }
             // Keep the saved date for the same bank account; a new choice starts from the suggestion.
             const keep = saved?.plaidAccountId === chosen.id;
+            // Moving a bank account away from a closed or deleted account: its history is there, not here, so the
+            // start date comes from the old account. Its last day is included (late transactions from that day
+            // aren't lost); duplicates from that one day may need deleting.
+            const from = keep ? null : listed.find((a) => (a.closed || a.missing) && mappings[a.id]?.plaidAccountId === chosen.id);
+            if (from) {
+                dateInput.value = from.lastTransactionDate ?? "";
+                mount(startCell, dateInput, h("div", { class: "field__hint" }, from.missing
+                    ? "Moving from a deleted account: set this to the date of its last transaction you still have, or history is imported again."
+                    : `Moving from "${from.name}": filled in with the date of its last transaction. After Re-import history, delete any duplicates from that day, and any pending transactions left in "${from.name}".`));
+                return;
+            }
             dateInput.value = keep ? (saved.startDate ?? "") : (acct.suggestedStartDate ?? "");
             mount(startCell, dateInput, h("div", { class: "field__hint" }, latest, ". Empty imports all history."));
         }

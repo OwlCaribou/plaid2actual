@@ -643,7 +643,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                             // (change the mapping, then Re-import history), which the note explains.
                             if (!target || target.closed) {
                                 const bankAccount = state.accounts[plaidAccountId]?.name ?? "A bank account";
-                                run.notes.push(`Skipped ${bankAccount}: its Actual account ${target ? `"${target.name}" is closed` : "was deleted"}, so its transactions aren't imported. To get them: on Account mapping, point it at an open account and set its start date to the day after its last transaction in Actual, then click Re-import history on the bank. Changing the mapping alone doesn't bring them back, and transactions you deleted from the bank's other accounts can come back too.`);
+                                run.notes.push(`Skipped ${bankAccount}: its Actual account ${target ? `"${target.name}" is closed` : "was deleted"}, so its transactions aren't imported. To get them: on Account mapping, set that account's row to Not imported and choose ${bankAccount} on an open account's row (its start date is filled in with the old account's last transaction date), save, then click Re-import history on the bank. Then delete any duplicates from that day, and any pending transactions left in the old account. Changing the mapping alone doesn't bring the transactions back, and transactions you deleted from the bank's other accounts can come back too.`);
                                 continue;
                             }
                             const name = target.name;
