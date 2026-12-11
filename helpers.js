@@ -93,23 +93,29 @@ export function findDuplicateItem(state, institutionId, incoming) {
     const linking = incoming.map(key);
     // Two accounts are the same if their masks match; if either has no mask, if their names match.
     const same = (a, b) => (a.mask && b.mask ? a.mask === b.mask : Boolean(a.name && b.name && a.name === b.name));
-    let unverifiable = !linking.length || linking.some((a) => !a.mask && !a.name);
+    const matches = (known) => linking.some((a) => same(a, key(known)));
+    const label = (a) => (typeof a.name === "string" && a.name.trim()) || (typeof a.mask === "string" && a.mask.trim()) || null;
+    const blank = (a) => { const k = key(a); return !k.mask && !k.name; };
+
+    // Look at every login at this bank before choosing the reason, so the most useful one is given: a match with
+    // an account a login shares now beats one it shared before, which beats "can't tell".
+    let previous = null;
+    let unknown = null;
+    let none = null;
+    let unverifiable = !linking.length || linking.some(blank);
     for (const [itemId, item] of sameBank) {
         const current = Object.values(state.accounts).filter((a) => a.itemId === itemId);
-        // Nothing to compare with: its accounts never loaded (Refresh accounts fixes that), or it shares none right
-        // now (only Relink, to share accounts, or unlinking it does). Accounts it shared before don't change that.
-        if (item.accountsFetched === false) return { itemId, reason: "accounts-unknown" };
-        if (!current.length) {
-            const before = (item.knownAccounts ?? []).find((b) => linking.some((a) => same(a, key(b))));
-            return { itemId, reason: before ? "same-account" : "no-accounts", ...(before ? { account: before.name ?? before.mask, previously: true } : {}) };
-        }
-        // Its accounts now, plus any it shared before (Relink can stop sharing an account, which is still this login's).
-        const now = current.map((a) => ({ a, previously: false }));
-        const earlier = (item.knownAccounts ?? []).map((a) => ({ a, previously: true }));
-        for (const { a: known, previously } of [...now, ...earlier]) {
-            if (linking.some((a) => same(a, key(known)))) return { itemId, reason: "same-account", account: known.name ?? known.mask ?? null, previously };
-        }
-        if (current.map(key).some((b) => !b.mask && !b.name)) unverifiable = true;
+        const earlier = item.knownAccounts ?? [];
+        // Accounts a login shared before still count (Relink can stop sharing one; it's still this login's).
+        const now = current.find(matches);
+        if (now) return { itemId, reason: "same-account", account: label(now), previously: false };
+        const before = earlier.find(matches);
+        if (before) previous ??= { itemId, reason: "same-account", account: label(before), previously: true };
+        // Nothing to compare with: accounts never loaded (Refresh accounts fixes that), or none shared right now
+        // (only Relink, to share accounts, or unlinking does). Accounts shared before don't change that.
+        if (item.accountsFetched === false) unknown ??= { itemId, reason: "accounts-unknown" };
+        else if (!current.length) none ??= { itemId, reason: "no-accounts" };
+        if ([...current, ...earlier].some(blank)) unverifiable = true;
     }
-    return unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null;
+    return previous ?? unknown ?? none ?? (unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null);
 }

@@ -110,11 +110,31 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
     const noneNow = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Savings", mask: "4444" }] } }, accounts: {} };
     assert.deepEqual(findDuplicateItem(noneNow, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true });
     // The account that matched is named, and whether the login still shares it.
-    assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true });
-    assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Checking", mask: "1111" }]), { itemId: "a", reason: "same-account", account: "Checking", previously: false });
+        assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Checking", mask: "1111" }]), { itemId: "a", reason: "same-account", account: "Checking", previously: false });
     // A login sharing no accounts now still can't be compared with, whatever it shared before.
     const sharedBefore = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Checking", mask: "1111" }] } }, accounts: {} };
     assert.deepEqual(findDuplicateItem(sharedBefore, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "no-accounts" });
+    // Shares nothing now and what it shared before matches nothing: still can't be compared with.
+    const unrelated = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Checking", mask: "1111" }] } }, accounts: {} };
+    assert.deepEqual(findDuplicateItem(unrelated, "ins_1", [{ name: "Savings", mask: "9999" }]), { itemId: "a", reason: "no-accounts" });
+    // An earlier account with neither name nor mask can't rule anything out.
+    const blind2 = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: null, mask: null }] } }, accounts: { x: { itemId: "a", name: "Checking", mask: "1111" } } };
+    assert.deepEqual(findDuplicateItem(blind2, "ins_1", [{ name: "Savings", mask: "9999" }]), { itemId: "a", reason: "unverifiable" });
+    // An empty earlier name is labeled by its mask.
+    const emptyName = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "", mask: "4444" }] } }, accounts: { x: { itemId: "a", name: "Checking", mask: "1111" } } };
+    assert.deepEqual(findDuplicateItem(emptyName, "ins_1", [{ name: "Anything", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "4444", previously: true });
+    // Several logins at one bank: the most useful reason wins, whatever the order.
+    const shared = { name: "Savings", mask: "4444" };
+    for (const order of [["a", "b"], ["b", "a"]]) {
+        const items = Object.fromEntries(order.map((id) => [id, id === "a"
+            ? { institutionId: "ins_1", accountsFetched: true, knownAccounts: [shared] } // shared Savings before, nothing now
+            : { institutionId: "ins_1", accountsFetched: true }])); // shares Savings now (below)
+        const both = { items, accounts: { y: { itemId: "b", ...shared } } };
+        assert.deepEqual(findDuplicateItem(both, "ins_1", [shared]), { itemId: "b", reason: "same-account", account: "Savings", previously: false }, order.join());
+        // A login that shared it before beats one sharing nothing.
+        const noneAndBefore = { items, accounts: {} };
+        assert.deepEqual(findDuplicateItem(noneAndBefore, "ins_1", [shared]), { itemId: "a", reason: "same-account", account: "Savings", previously: true }, order.join());
+    }
     // A linked bank that shares no accounts can't be compared with.
     assert.deepEqual(findDuplicateItem({ items: { a: { institutionId: "ins_1", accountsFetched: true } }, accounts: {} }, "ins_1", [{ name: "S", mask: "1" }]), { itemId: "a", reason: "no-accounts" });
 });
