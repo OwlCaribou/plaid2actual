@@ -125,7 +125,7 @@ export async function render(ctx) {
         renderStart();
 
         return h("tr", {},
-            h("td", {},
+            h("td", { class: "cell--label" },
                 h("span", { class: "account__name" }, acct.name),
                 acct.offbudget && h("span", { class: "muted" }, " · off budget"),
                 acct.closed && h("span", { class: "muted" }, " · closed")),
@@ -150,7 +150,7 @@ export async function render(ctx) {
     const save = h("button", { class: "btn btn--primary", type: "submit" }, "Save mapping");
     const form = h("form", { style: "display:grid;gap:var(--s4)" },
         h("div", { class: "card card--flush" }, h("div", { class: "table-wrap" },
-            h("table", {},
+            h("table", { class: "table--top" },
                 h("thead", {}, h("tr", {}, h("th", {}, "Actual account"), h("th", {}, "Imports from"), h("th", {}, "Start date"))),
                 h("tbody", {}, tableRows)))),
         error.el,

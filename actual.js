@@ -197,6 +197,20 @@ export function mapTransaction(accountId, bankName, t) {
     return { ...base, payee_name: payee, imported_payee: t.name || payee };
 }
 
+/**
+ * Make an Actual import error readable. Actual names the failing transaction only by its bank id, so swap the id
+ * for the transaction's payee, date and amount (keeping the id), and keep Actual's own wording as the error type.
+ * @param {unknown} message Actual's error message
+ * @param {{imported_id?: string, payee_name?: string, date: string, amount: number}[]} transactions the ones being imported
+ */
+export function describeImportError(message, transactions) {
+    const text = String(message ?? "Unknown error");
+    const t = transactions.find((x) => x.imported_id && text.includes(x.imported_id));
+    if (!t) return text;
+    const amount = (t.amount / 100).toFixed(2);
+    return text.split(t.imported_id).join(`${t.payee_name ?? "unnamed transaction"}, ${t.date}, ${amount} (id ${t.imported_id})`);
+}
+
 /** Look up Actual transactions in `accountId` by imported_id. Returns Map<imported_id, row>. */
 async function findByImportedIds(actualInstance, accountId, importedIds) {
     const ids = [...new Set(importedIds.filter(Boolean))];
@@ -283,7 +297,7 @@ export async function applyPlaidChanges(actualInstance, accountId, bankName, cha
     let errors = [];
     if (toImport.length) {
         const result = await actualInstance.importTransactions(accountId, toImport);
-        errors = result.errors || [];
+        errors = (result.errors || []).map((err) => ({ ...err, message: describeImportError(err.message, toImport) }));
         stats.added = result.added?.length ?? 0;
         stats.updated += result.updated?.length ?? 0;
     }

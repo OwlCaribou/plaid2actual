@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as actual from "@actual-app/api";
-import { applyPlaidChanges, mapTransaction, budgetChoices } from "../actual.js";
+import { applyPlaidChanges, mapTransaction, budgetChoices, describeImportError } from "../actual.js";
 
 /** Plaid-shaped transaction for Plaid account "pa1". Plaid amounts are positive for money out. */
 const T = (id, date, amount, extra = {}) => ({
@@ -188,4 +188,17 @@ test("a reconciled pending transaction still follows its posted id, without othe
     assert.equal(posted.id, pending.id);
     assert.equal(posted.amount, -500, "amount unchanged");
     assert.equal(posted.date, "2025-07-10", "date unchanged");
+});
+
+test("import errors name the transaction instead of only its bank id", () => {
+    const txs = [
+        { imported_id: "abc-123", payee_name: "Coffee Shop", date: "2026-12-01", amount: -450 },
+        { imported_id: "xyz-789", payee_name: "Rent", date: "2026-12-02", amount: -100000 },
+    ];
+    for (const [message, expected] of [
+        ["Error importing xyz-789: bad amount", "Error importing Rent, 2026-12-02, -1000.00 (id xyz-789): bad amount"],
+        ["Error importing abc-123", "Error importing Coffee Shop, 2026-12-01, -4.50 (id abc-123)"],
+        ["Something unrelated", "Something unrelated"],
+        [undefined, "Unknown error"],
+    ]) assert.equal(describeImportError(message, txs), expected);
 });

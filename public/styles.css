@@ -120,7 +120,7 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
     padding-block: var(--s6) var(--s7);
     padding-left: max(var(--s6), env(safe-area-inset-left, 0px));
     padding-right: max(var(--s6), env(safe-area-inset-right, 0px));
-    max-width: 1000px;
+    max-width: 1400px;
     display: grid; gap: var(--s6); align-content: start;
 }
 .main:focus { outline: none; }
@@ -239,6 +239,9 @@ td { padding: var(--s3) var(--s4); border-bottom: 1px solid var(--border); verti
 tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 td select { min-width: 220px; }
+/* Rows whose cells have hints under the control: line the controls up at the top instead of centering each cell. */
+.table--top td { vertical-align: top; }
+.table--top td.cell--label { line-height: 38px; }
 
 /* --- Banks ----------------------------------------------------------------------------------- */
 
