@@ -241,7 +241,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 td select { min-width: 220px; }
 /* Rows whose cells have hints under the control: line the controls up at the top instead of centering each cell. */
 .table--top td { vertical-align: top; }
-.table--top td.cell--label { line-height: 38px; }
+.table--top td.cell--label { padding-top: calc(var(--s3) + 9px); }
 
 /* --- Banks ----------------------------------------------------------------------------------- */
 

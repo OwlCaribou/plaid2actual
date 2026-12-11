@@ -205,10 +205,12 @@ export function mapTransaction(accountId, bankName, t) {
  */
 export function describeImportError(message, transactions) {
     const text = String(message ?? "Unknown error");
-    const t = transactions.find((x) => x.imported_id && text.includes(x.imported_id));
-    if (!t) return text;
-    const amount = (t.amount / 100).toFixed(2);
-    return text.split(t.imported_id).join(`${t.payee_name ?? "unnamed transaction"}, ${t.date}, ${amount} (id ${t.imported_id})`);
+    let out = text;
+    for (const t of transactions) {
+        if (!t.imported_id || !out.includes(t.imported_id)) continue;
+        out = out.split(t.imported_id).join(`${t.payee_name || "unnamed transaction"}, ${t.date}, ${(t.amount / 100).toFixed(2)} (id ${t.imported_id})`);
+    }
+    return out;
 }
 
 /** Look up Actual transactions in `accountId` by imported_id. Returns Map<imported_id, row>. */

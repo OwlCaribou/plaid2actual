@@ -198,6 +198,7 @@ test("import errors name the transaction instead of only its bank id", () => {
     for (const [message, expected] of [
         ["Error importing xyz-789: bad amount", "Error importing Rent, 2026-12-02, -1000.00 (id xyz-789): bad amount"],
         ["Error importing abc-123", "Error importing Coffee Shop, 2026-12-01, -4.50 (id abc-123)"],
+        ["Duplicate abc-123 and xyz-789", "Duplicate Coffee Shop, 2026-12-01, -4.50 (id abc-123) and Rent, 2026-12-02, -1000.00 (id xyz-789)"],
         ["Something unrelated", "Something unrelated"],
         [undefined, "Unknown error"],
     ]) assert.equal(describeImportError(message, txs), expected);
