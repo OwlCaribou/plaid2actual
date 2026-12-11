@@ -1126,9 +1126,13 @@ describe("bank accounts mapped to closed or deleted Actual accounts", () => {
             { date: "2099-12-31", amount: -100, imported_id: `fut-${acct}-2` },
             { date: "2025-03-01", amount: 50, notes: "entered by hand" },
         ]);
+        // A bank transaction split into categories still counts (the bank ID is on the split's parent).
+        await actual.importTransactions(acct, [
+            { date: "2025-02-10", amount: 100, imported_id: `fut-${acct}-split`, subtransactions: [{ amount: 60 }, { amount: 40 }] },
+        ]);
         const listed = (await ctx.call("GET", "/api/actual/accounts")).body.find((a) => a.id === acct);
         assert.equal(listed.lastTransactionDate, "2025-03-01");
         assert.equal(listed.suggestedStartDate, "2025-03-02");
-        assert.equal(listed.lastImportedDate, "2025-02-01");
+        assert.equal(listed.lastImportedDate, "2025-02-10");
     });
 });

@@ -507,9 +507,10 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                     const lastTransactionDate = data[0]?.date ?? null;
                     // The newest transaction that came from a bank (has a bank ID), ignoring manual entries such as the
                     // transfer Actual adds when an account is closed. A bank account moving off a closed account
-                    // starts from here.
+                    // starts from here. Split transactions keep the bank ID on the parent, which the default query
+                    // leaves out, hence `splits: "none"`.
                     const imported = await api.aqlQuery(
-                        api.q("transactions").filter({ account: a.id, imported_id: { $ne: null }, date: { $lte: tomorrow } }).select(["date"]).orderBy({ date: "desc" }).limit(1)
+                        api.q("transactions").filter({ account: a.id, imported_id: { $ne: null }, date: { $lte: tomorrow } }).options({ splits: "none" }).select(["date"]).orderBy({ date: "desc" }).limit(1)
                     );
                     result.push({
                         id: a.id,
