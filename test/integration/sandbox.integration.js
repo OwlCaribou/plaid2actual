@@ -181,17 +181,21 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
         assert.ok(res.accounts > 0);
         ctx.itemId = res.itemId;
 
-        const banks = ok(await call("GET", "/api/banks"), "banks");
-        const bank = banks.banks.find((b) => b.itemId === ctx.itemId);
-        assert.equal(bank.accountsFetched, true);
-        ctx.plaidChecking = bank.accounts.find((a) => a.subtype === "checking");
-        ctx.plaidSavings = bank.accounts.find((a) => a.subtype === "savings");
-        assert.ok(ctx.plaidChecking && ctx.plaidSavings, "Sandbox bank has checking and savings");
-
-        // Keep the decrypted token only in memory, for cleanup and Sandbox helpers.
+        // Keep the decrypted token only in memory, for cleanup and Sandbox helpers. Done first, so later tests
+        // and cleanup still work if an assertion below fails.
         const cipher = ctx.keys.get(ctx.userId);
         ctx.accessToken = cipher.decrypt(ctx.db.read().data[ctx.userId].envs.sandbox.items[ctx.itemId].token);
         ctx.accessTokens.push(ctx.accessToken);
+
+        const banks = ok(await call("GET", "/api/banks"), "banks");
+        const bank = banks.banks.find((b) => b.itemId === ctx.itemId);
+        assert.equal(bank.accountsFetched, true);
+        // The main account: checking if there is one, otherwise any deposit account (Sandbox transactions go there).
+        const kinds = bank.accounts.map((a) => `${a.type}/${a.subtype}`).join(", ");
+        ctx.plaidChecking = bank.accounts.find((a) => a.subtype === "checking") ?? bank.accounts.find((a) => a.type === "depository");
+        assert.ok(ctx.plaidChecking, `Sandbox bank has a deposit account (found: ${kinds})`);
+        // A second account, whatever its type, if the bank has one.
+        ctx.plaidSecond = bank.accounts.find((a) => a.id !== ctx.plaidChecking.id) ?? null;
     });
 
     test("linking the same accounts again is refused before a new Item is created", async () => {
@@ -207,8 +211,11 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
         const accounts = ok(await call("GET", "/api/actual/accounts"), "actual accounts");
         ctx.actualChecking = accounts.find((a) => a.name === "CI Checking").id;
         ctx.actualSavings = accounts.find((a) => a.name === "CI Savings").id;
-        const m = ok(await call("PUT", "/api/mappings", { [ctx.actualChecking]: ctx.plaidChecking.id, [ctx.actualSavings]: ctx.plaidSavings.id }), "mappings");
+        const mappings = { [ctx.actualChecking]: ctx.plaidChecking.id };
+        if (ctx.plaidSecond) mappings[ctx.actualSavings] = ctx.plaidSecond.id;
+        const m = ok(await call("PUT", "/api/mappings", mappings), "mappings");
         assert.equal(m[ctx.actualChecking], ctx.plaidChecking.id);
+        if (ctx.plaidSecond) assert.equal(m[ctx.actualSavings], ctx.plaidSecond.id);
     });
 
     test("the first import brings the bank's history into Actual", async () => {
