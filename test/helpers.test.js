@@ -127,6 +127,11 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
     const mixed = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Savings", mask: "4444" }] }, b: { institutionId: "ins_1", accountsFetched: false } }, accounts: {} };
     assert.deepEqual(findDuplicateItem(mixed, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true, alsoUnloaded: true });
     assert.deepEqual(findDuplicateItem(mixed, "ins_1", [{ name: "Other", mask: "8888" }]), { itemId: "b", reason: "accounts-unknown" });
+    // Several unloaded logins: the answer doesn't depend on their order, and another unloaded login is still noted.
+    for (const order of [["a", "b"], ["b", "a"]]) {
+        const items = Object.fromEntries(order.map((id) => [id, { institutionId: "ins_1", accountsFetched: false, ...(id === "a" ? { knownAccounts: [{ name: "Savings", mask: "4444" }] } : {}) }]));
+        assert.deepEqual(findDuplicateItem({ items, accounts: {} }, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true, alsoUnloaded: true }, order.join());
+    }
     // The same login both unloaded and matching earlier isn't "another login".
     const same1 = { items: { a: { institutionId: "ins_1", accountsFetched: false, knownAccounts: [{ name: "Savings", mask: "4444" }] } }, accounts: {} };
     assert.deepEqual(findDuplicateItem(same1, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true });

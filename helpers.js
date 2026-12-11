@@ -102,7 +102,7 @@ export function findDuplicateItem(state, institutionId, incoming) {
     // accounts haven't loaded, which could still be the duplicate); then "accounts haven't loaded", "shares none"
     // and "can't tell".
     let previous = null;
-    let unknown = null;
+    const unloaded = []; // every login whose accounts haven't loaded
     let none = null;
     let unverifiable = !linking.length || linking.some(blank);
     for (const [itemId, item] of sameBank) {
@@ -115,11 +115,12 @@ export function findDuplicateItem(state, institutionId, incoming) {
         if (before) previous ??= { itemId, reason: "same-account", account: label(before), previously: true };
         // Nothing to compare with: accounts never loaded (Refresh accounts fixes that), or none shared right now
         // (only Relink, to share accounts, or unlinking does). Accounts shared before don't change that.
-        if (item.accountsFetched === false) unknown ??= { itemId, reason: "accounts-unknown" };
+        if (item.accountsFetched === false) unloaded.push(itemId);
         else if (!current.length) none ??= { itemId, reason: "no-accounts" };
         if ([...current, ...earlier].some(blank)) unverifiable = true;
     }
     // A definite earlier match is proof, so it comes first; if another login hasn't loaded its accounts, say so too.
-    if (previous) return unknown && unknown.itemId !== previous.itemId ? { ...previous, alsoUnloaded: true } : previous;
-    return unknown ?? none ?? (unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null);
+    if (previous) return unloaded.some((id) => id !== previous.itemId) ? { ...previous, alsoUnloaded: true } : previous;
+    if (unloaded.length) return { itemId: unloaded[0], reason: "accounts-unknown" };
+    return none ?? (unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null);
 }
