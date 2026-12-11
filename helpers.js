@@ -94,7 +94,8 @@ export function findDuplicateItem(state, institutionId, incoming) {
     const same = (a, b) => (a.mask && b.mask ? a.mask === b.mask : Boolean(a.name && b.name && a.name === b.name));
     let unverifiable = !linking.length || linking.some((a) => !a.mask && !a.name);
     for (const [itemId, item] of sameBank) {
-        const existing = Object.values(state.accounts).filter((a) => a.itemId === itemId).map(key);
+        // Its accounts now, plus any it shared before (Relink can stop sharing an account, which is still this login's).
+        const existing = [...Object.values(state.accounts).filter((a) => a.itemId === itemId), ...(item.knownAccounts ?? [])].map(key);
         // Nothing to compare with: its accounts never loaded (Refresh accounts fixes that), or it shares none (only
         // Relink, to share accounts, or unlinking it does).
         if (item.accountsFetched === false) return { itemId, reason: "accounts-unknown" };

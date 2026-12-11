@@ -105,7 +105,7 @@ export function toast(message, kind = "ok") {
     setTimeout(() => {
         el.classList.add("toast--leaving");
         setTimeout(() => el.remove(), 300);
-    }, kind === "danger" ? 8000 : 4000);
+    }, Math.max(kind === "danger" ? 8000 : 4000, String(message).length * 70)); // long messages stay long enough to read
 }
 
 // --- Dialogs ------------------------------------------------------------------------------------

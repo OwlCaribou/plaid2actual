@@ -104,6 +104,11 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
     // Stored accounts that can't be identified make any other login at that bank unverifiable.
     const blind = { items: { a: { institutionId: "ins_1" } }, accounts: { x: { itemId: "a", name: null, mask: null } } };
     assert.deepEqual(findDuplicateItem(blind, "ins_1", [{ name: "Savings", mask: "9999" }]), { itemId: "a", reason: "unverifiable" });
+    // Accounts a login shared before (Relink can stop sharing one) are still recognized.
+    const relinked = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Checking", mask: "1111" }, { name: "Savings", mask: "4444" }] } }, accounts: { x: { itemId: "a", name: "Checking", mask: "1111" } } };
+    assert.deepEqual(findDuplicateItem(relinked, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account" });
+    const noneNow = { items: { a: { institutionId: "ins_1", accountsFetched: true, knownAccounts: [{ name: "Savings", mask: "4444" }] } }, accounts: {} };
+    assert.deepEqual(findDuplicateItem(noneNow, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account" });
     // A linked bank that shares no accounts can't be compared with.
     assert.deepEqual(findDuplicateItem({ items: { a: { institutionId: "ins_1", accountsFetched: true } }, accounts: {} }, "ins_1", [{ name: "S", mask: "1" }]), { itemId: "a", reason: "no-accounts" });
 });

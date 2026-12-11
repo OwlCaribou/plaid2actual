@@ -98,3 +98,20 @@ test("moving a bank account off a closed or deleted account: the start date come
     ];
     for (const [from, target, expected] of cases) assert.deepEqual(movedStartDate(from, target), expected, JSON.stringify([from, target]));
 });
+
+test("saving a mapping names the already imported banks whose newly chosen accounts need Re-import history", async () => {
+    const { banksNeedingReimport } = await import("../public/views/mapping.js");
+    const banks = [
+        { bank: "Old Bank", imported: true, accounts: [{ id: "chk" }, { id: "sav" }] },
+        { bank: "New Bank", imported: false, accounts: [{ id: "card" }] },
+    ];
+    const previous = { a1: { plaidAccountId: "chk", startDate: null } };
+    const cases = [
+        [{ a1: { plaidAccountId: "chk" } }, []],
+        [{ a1: { plaidAccountId: "chk" }, a2: { plaidAccountId: "sav" } }, ["Old Bank"]],
+        [{ a1: { plaidAccountId: "chk" }, a2: { plaidAccountId: "card" } }, []],
+        [{ a1: null, a2: { plaidAccountId: "chk" } }, []], // moved between Actual accounts: was already imported from
+        [{ a1: { plaidAccountId: "sav" } }, ["Old Bank"]],
+    ];
+    for (const [next, expected] of cases) assert.deepEqual(banksNeedingReimport(previous, next, banks), expected, JSON.stringify(next));
+});

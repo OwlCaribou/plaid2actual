@@ -280,7 +280,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                 lastError: item.lastError,
                 needsRelink: RELINK_ERROR_CODES.has(item.lastError?.code),
                 accountsFetched: item.accountsFetched !== false,
-                // Has this bank imported yet? Start dates only apply to the first import.
+                // Has this bank imported yet? A bank account mapped after that only gets new transactions, unless
+                // the bank's history is imported again.
                 imported: Boolean(item.cursor),
                 accounts: Object.entries(state.accounts)
                     .filter(([, a]) => a.itemId === itemId)
@@ -368,6 +369,11 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                 delete s.accounts[accountId];
                 for (const [actualId, m] of Object.entries(s.mappings)) if (m.plaidAccountId === accountId) delete s.mappings[actualId];
             }
+            // Every account this login has ever shared, so it's still recognized after Relink stops sharing one
+            // (linking that account again as a new bank would use another connection).
+            const known = new Map((it.knownAccounts ?? []).map((k) => [`${k.mask}|${k.name}`, k]));
+            for (const a of accounts) known.set(`${a.mask ?? null}|${a.name ?? null}`, { name: a.name ?? null, mask: a.mask ?? null });
+            it.knownAccounts = [...known.values()];
             for (const a of accounts) {
                 s.accounts[a.account_id] = { itemId, name: a.name, mask: a.mask ?? null, type: a.type, subtype: a.subtype ?? null };
             }

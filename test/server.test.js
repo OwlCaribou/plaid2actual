@@ -1219,11 +1219,28 @@ describe("never linking the same bank login twice", () => {
         assert.equal(r.body.linked, true, "a different login, now that it can be checked");
     });
 
+    test("an account the bank stopped sharing (through Relink) can't be linked again as a new bank", async () => {
+        const ctx = await linked();
+        const { itemId } = (await ctx.call("GET", "/api/banks")).body.banks[0];
+        ctx.plaid.accounts = ctx.plaid.accounts.slice(0, 1); // Relink, keeping only checking
+        await ctx.call("POST", `/api/banks/${itemId}/relinked`, {});
+        assert.deepEqual((await ctx.call("GET", "/api/banks")).body.banks[0].accounts.map((a) => a.id), ["acc-chk"]);
+
+        const r = await exchange(ctx, { accounts: [{ name: "Plaid Card", mask: "2222" }] });
+        assert.equal(r.body.reason, "same-account");
+        assert.equal(exchanges(ctx), 1);
+    });
+
     test("a linked bank that shares no accounts: another login there is refused, pointing to Relink", async () => {
         const ctx = await linked();
         const { itemId } = (await ctx.call("GET", "/api/banks")).body.banks[0];
         ctx.plaid.accounts = [];
         await ctx.call("POST", `/api/banks/${itemId}/relinked`, {});
+        // Its earlier accounts are still recognized...
+        assert.equal((await exchange(ctx, { accounts: [{ name: "Plaid Checking", mask: "1111" }] })).body.reason, "same-account");
+        // ...but nothing it shares now can rule out that another login is this one.
+        const userId = ctx.db.read().users[0].id;
+        await ctx.db.update((d) => { delete d.data[userId].envs.production.items[itemId].knownAccounts; });
         const r = await exchange(ctx, { accounts: [{ name: "Savings", mask: "9999" }] });
         assert.equal(r.body.reason, "no-accounts");
         assert.match(r.body.message, /use Relink on Test Bank to share its accounts; if not, unlink Test Bank first/);

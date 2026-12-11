@@ -16,6 +16,21 @@ export function movedStartDate(from, target) {
     return { startDate, newerHere: Boolean(target.lastTransactionDate && target.lastTransactionDate > startDate) };
 }
 
+/**
+ * Banks that already imported, among those of bank accounts this save newly maps (or moves): those accounts only get
+ * new transactions until the bank's history is imported again.
+ */
+export function banksNeedingReimport(previous, next, banks) {
+    const before = new Set(Object.values(previous).map((m) => m.plaidAccountId));
+    const names = new Set();
+    for (const m of Object.values(next)) {
+        if (!m || before.has(m.plaidAccountId)) continue;
+        const bank = banks.find((b) => b.accounts.some((a) => a.id === m.plaidAccountId));
+        if (bank?.imported) names.add(bank.bank);
+    }
+    return [...names];
+}
+
 export async function render(ctx) {
     const status = await api("GET", "/api/status");
     if (!status.plaidConfigured || !status.actualConfigured) {
@@ -154,7 +169,10 @@ export async function render(ctx) {
         await busy(save, "Saving…", async () => {
             try {
                 await api("PUT", "/api/mappings", body);
-                toast("Mapping saved. New transactions import on the next run.");
+                const reimport = banksNeedingReimport(mappings, body, banks.banks);
+                toast(reimport.length
+                    ? `Mapping saved. Newly chosen bank accounts only get new transactions: for their earlier ones, use Re-import history on ${reimport.join(", ")}.`
+                    : "Mapping saved. New transactions import on the next run.", reimport.length ? "info" : "ok");
                 ctx.refreshShell();
                 ctx.rerender();
             } catch (err) {
