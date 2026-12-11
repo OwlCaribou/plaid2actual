@@ -67,7 +67,7 @@ export async function render(ctx) {
             }
             if (acct.missing || acct.closed) {
                 // Imports skip closed or deleted accounts; the only useful action here is removing the mapping.
-                mount(startCell, h("span", { class: "muted" }, "Not imported while the account is " + (acct.missing ? "deleted" : "closed") + ". Choose Not imported to remove this mapping."));
+                mount(startCell, h("span", { class: "muted" }, "Skipped while the account is " + (acct.missing ? "deleted" : "closed") + ". Move this bank account to an open account (its transactions are caught up then), or choose Not imported."));
                 return;
             }
             // Keep the saved date for the same bank account; a new choice starts from the suggestion.

@@ -60,6 +60,9 @@ function resetForNewBudget(user) {
 function resetItem(item) {
     item.cursor = null;
     item.resets = (item.resets ?? 0) + 1;
+    // A full re-sync covers every account, so pending replays are no longer needed.
+    delete item.skipped;
+    delete item.replay;
 }
 
 export const isPlaidConfigured = (user) => Boolean(user.plaid.clientId && user.plaid.secret);
@@ -550,6 +553,23 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                 used.add(plaidAccountId);
                 next[actualId] = { plaidAccountId, startDate: startDate || null };
             }
+            // Bank accounts that were skipped (their Actual account was closed or deleted): mapped again, their history
+            // is replayed into the new account on the next import; set to Not imported, they're forgotten.
+            const mappedPlaid = new Set(Object.values(next).map((m) => m.plaidAccountId));
+            const previous = new Map(Object.entries(state.mappings).map(([actualId, m]) => [m.plaidAccountId, actualId]));
+            for (const item of Object.values(state.items)) {
+                for (const plaidAccountId of Object.keys(item.skipped ?? {})) {
+                    if (!mappedPlaid.has(plaidAccountId)) {
+                        delete item.skipped[plaidAccountId];
+                    } else if (Object.entries(next).some(([actualId, m]) => m.plaidAccountId === plaidAccountId && actualId !== previous.get(plaidAccountId))) {
+                        delete item.skipped[plaidAccountId];
+                        item.replay = { ...item.replay, [plaidAccountId]: true };
+                    }
+                }
+                for (const plaidAccountId of Object.keys(item.replay ?? {})) {
+                    if (!mappedPlaid.has(plaidAccountId)) delete item.replay[plaidAccountId];
+                }
+            }
             state.mappings = next;
         });
         return getMappings(userId);
@@ -602,9 +622,10 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         }
 
         const run = { id: crypto.randomUUID(), at: clock().toISOString(), trigger, ok: true, accounts: [], errors: [], notes: [] };
-        const itemResults = new Map(); // itemId → {updates} | {error}
+        const itemResults = new Map(); // itemId → {updates, replay?} | {error}
+        const mappedIds = (maps) => new Set(maps.map((m) => m.plaidAccountId));
 
-        for (const [itemId] of groups) {
+        for (const [itemId, maps] of groups) {
             const item = state.items[itemId];
             try {
                 const updates = await syncItemTransactions(cipher.decrypt(item.token), item.cursor, plaid);
@@ -612,7 +633,18 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                     run.notes.push(`${item.bank}: Plaid is still fetching history. Try again in a few minutes.`);
                     continue;
                 }
-                itemResults.set(itemId, { updates });
+                // Bank accounts waiting for a replay (skipped while their Actual account was closed or deleted, now
+                // mapped to an open one): fetch the bank's history once more, to apply to those accounts only.
+                let replay = null;
+                const pending = Object.keys(item.replay ?? {}).filter((id) => mappedIds(maps).has(id));
+                if (pending.length) {
+                    try {
+                        replay = { accounts: new Set(pending), updates: await syncItemTransactions(cipher.decrypt(item.token), undefined, plaid) };
+                    } catch (e) {
+                        run.errors.push(`${item.bank}: couldn't fetch history to catch up skipped accounts: ${describeError(e, env)}`);
+                    }
+                }
+                itemResults.set(itemId, { updates, replay });
             } catch (e) {
                 const code = plaidErrorCode(e) ?? null;
                 itemResults.set(itemId, { error: { code, message: describeError(e, env), at: run.at } });
@@ -623,36 +655,51 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         // Each account only takes new transactions dated on or after its start date, on every import: Plaid can
         // deliver a new bank's older history over several syncs, and history already in Actual must not come back.
         const sinceFor = (actualId) => state.mappings[actualId]?.startDate || undefined;
-        // The sync position each bank started from. If it changed meanwhile (Re-import history, a budget switch),
-        // this run's position is stale and must not overwrite the reset.
+        // The reset count each bank started from. If it changed meanwhile (Re-import history, a budget switch),
+        // this run's sync position is stale and must not overwrite the reset.
         const startResets = Object.fromEntries(groups.map(([itemId]) => [itemId, state.items[itemId].resets ?? 0]));
 
         const okItems = new Set();
+        // Per bank: accounts skipped this run, accounts to replay next run, accounts whose replay finished.
+        const bookkeeping = new Map(groups.map(([itemId]) => [itemId, { skipped: new Set(), scheduled: new Set(), replayed: new Set() }]));
         const toApply = groups.filter(([itemId]) => itemResults.get(itemId)?.updates);
+        const record = (name, actualId, result) => {
+            run.accounts.push({ actualAccountId: actualId, name, added: result.added, updated: result.updated, removed: result.removed, skipped: result.skippedBeforeSince, skippedReconciled: result.skippedReconciled });
+            for (const err of result.errors) run.errors.push(`${name}: ${err.message}`);
+        };
         if (toApply.length) {
             try {
                 await actual.withBudget(userId, creds, async (api) => {
                     const actualAccounts = new Map((await api.getAccounts()).map((a) => [a.id, a]));
                     for (const [itemId, maps] of toApply) {
-                        const { updates } = itemResults.get(itemId);
+                        const { updates, replay } = itemResults.get(itemId);
+                        const item = state.items[itemId];
+                        const book = bookkeeping.get(itemId);
                         let itemOk = true;
                         for (const { actualId, plaidAccountId } of maps) {
                             const target = actualAccounts.get(actualId);
-                            // Never import into an Actual account that was deleted or closed; the mapping page shows these.
+                            const bankAccount = state.accounts[plaidAccountId]?.name ?? "A bank account";
+                            // Never import into an Actual account that was deleted or closed. The bank still moves on
+                            // (its other accounts must not be re-processed); this account is caught up later.
                             if (!target || target.closed) {
-                                run.notes.push(`Skipped a mapping to ${target ? `the closed account "${target.name}"` : "a deleted Actual account"}. Remove or change it on Account mapping; its transactions will import then.`);
-                                // Keep the bank's sync position, so those transactions aren't lost meanwhile. The bank's
-                                // other accounts are fetched again each run, which is harmless (matched by bank ID).
-                                itemOk = false;
+                                book.skipped.add(plaidAccountId);
+                                run.notes.push(`Skipped ${bankAccount}: its Actual account ${target ? `"${target.name}" is closed` : "was deleted"}. Change it on Account mapping (or reopen the account), and its transactions will be caught up.`);
                                 continue;
                             }
+                            // Skipped earlier, and its account is open again: catch it up on the next import.
+                            if (item.skipped?.[plaidAccountId] && !replay?.accounts.has(plaidAccountId)) book.scheduled.add(plaidAccountId);
                             const name = target.name;
                             try {
-                                const result = await applyPlaidChanges(api, actualId, state.items[itemId].bank, changesForAccount(updates, plaidAccountId), { since: sinceFor(actualId) });
-                                run.accounts.push({ actualAccountId: actualId, name, added: result.added, updated: result.updated, removed: result.removed, skipped: result.skippedBeforeSince, skippedReconciled: result.skippedReconciled });
-                                for (const err of result.errors) run.errors.push(`${name}: ${err.message}`);
+                                const result = await applyPlaidChanges(api, actualId, item.bank, changesForAccount(updates, plaidAccountId), { since: sinceFor(actualId) });
+                                record(name, actualId, result);
                                 // Don't advance past transactions Actual rejected; re-importing is safe (deduped by id).
                                 if (result.errors.length) itemOk = false;
+                                if (replay?.accounts.has(plaidAccountId)) {
+                                    // Catch-up: the bank's history, applied to this account only.
+                                    const caught = await applyPlaidChanges(api, actualId, item.bank, changesForAccount(replay.updates, plaidAccountId), { since: sinceFor(actualId) });
+                                    record(name, actualId, caught);
+                                    if (!caught.errors.length) book.replayed.add(plaidAccountId);
+                                }
                             } catch (e) {
                                 itemOk = false;
                                 run.errors.push(`${name}: ${describeError(e, env)}`);
@@ -663,6 +710,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                 });
             } catch (e) {
                 okItems.clear();
+                for (const book of bookkeeping.values()) book.replayed.clear();
                 run.errors.push(external(e).message);
             }
         }
@@ -674,11 +722,25 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                 const item = own(s.items, itemId);
                 if (!item) continue; // unlinked meanwhile
                 if ((item.resets ?? 0) !== startResets[itemId]) continue; // reset meanwhile: keep the reset
-                if (result.error) item.lastError = result.error;
-                else if (okItems.has(itemId)) {
+                if (result.error) {
+                    item.lastError = result.error;
+                    continue;
+                }
+                if (okItems.has(itemId)) {
                     item.cursor = result.updates.nextCursor;
                     item.lastError = null;
                 }
+                const book = bookkeeping.get(itemId);
+                const skipped = { ...item.skipped };
+                const replay = { ...item.replay };
+                for (const id of book.skipped) skipped[id] = true;
+                for (const id of book.scheduled) {
+                    delete skipped[id];
+                    replay[id] = true;
+                }
+                for (const id of book.replayed) delete replay[id];
+                item.skipped = skipped;
+                item.replay = replay;
             }
             u.runs = [run, ...u.runs].slice(0, MAX_RUNS);
             u.sync.lastRunAt = run.at;
