@@ -1050,34 +1050,32 @@ describe("bank accounts mapped to closed or deleted Actual accounts", () => {
     const idsIn = async (account) => (await actual.getTransactions(account, "2000-01-01", "2100-01-01")).map((t) => t.imported_id);
     const itemOf = (ctx) => ctx.db.read().data[ctx.db.read().users[0].id].envs.production.items["item-1"];
 
-    async function setUp(prefix) {
+    async function setUp(prefix, target) {
         const ctx = await makeApp();
         await configure(ctx);
         await linkBank(ctx);
-        const oldCard = await closedAccount("Old Card");
-        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [oldCard]: "acc-card" });
-        // The bank's full history; later syncs only bring what's new.
+        const skippedTarget = target ?? await closedAccount("Old Card");
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [skippedTarget]: "acc-card" });
         ctx.plaid.syncPages[""] = {
-            added: [tx(`${prefix}-chk-1`, "acc-chk", "2025-06-01", 1), tx(`${prefix}-card-1`, "acc-card", "2025-06-02", 2), tx(`${prefix}-card-old`, "acc-card", "2025-01-15", 3)],
+            added: [tx(`${prefix}-chk-1`, "acc-chk", "2025-06-01", 1), tx(`${prefix}-card-1`, "acc-card", "2025-06-02", 2)],
             next_cursor: `${prefix}-1`,
         };
-        return { ctx, oldCard };
+        return { ctx, skippedTarget };
     }
 
-    test("the bank moves on, its other accounts import normally, and the bank's old error clears", async () => {
+    test("is skipped with a note saying how to get its transactions, while the bank moves on and its old error clears", async () => {
         const { ctx } = await setUp("sk");
         const userId = ctx.db.read().users[0].id;
         await ctx.db.update((d) => { d.data[userId].envs.production.items["item-1"].lastError = { code: "INSTITUTION_DOWN", message: "down", at: "x" }; });
 
         const run = (await ctx.call("POST", "/api/import", {})).body;
         assert.deepEqual(run.accounts.map((a) => [a.name, a.added]), [["Checking", 1]]);
-        assert.match(run.notes.join(" "), /Skipped Plaid Card: its Actual account "Old Card \d+" is closed/);
+        assert.match(run.notes.join(" "), /Skipped Plaid Card: its Actual account "Old Card \d+" is closed, so its transactions aren't imported\. To get them, point it at an open account on Account mapping, then click Re-import history on the bank\./);
         assert.equal(itemOf(ctx).cursor, "sk-1", "the bank moved on");
         assert.equal(itemOf(ctx).lastError, null, "old error cleared");
-        assert.deepEqual(itemOf(ctx).skipped, { "acc-card": true });
     });
 
-    test("its other accounts aren't re-processed: a transaction deleted from one doesn't come back", async () => {
+    test("the bank's other accounts aren't re-processed: a transaction deleted from one doesn't come back", async () => {
         const { ctx } = await setUp("np");
         await ctx.call("POST", "/api/import", {});
         await actual.deleteTransaction((await actual.getTransactions(checking, "2000-01-01", "2100-01-01")).find((t) => t.imported_id === "np-chk-1").id);
@@ -1087,77 +1085,29 @@ describe("bank accounts mapped to closed or deleted Actual accounts", () => {
         assert.ok(!(await idsIn(checking)).includes("np-chk-1"));
     });
 
-    test("pointed at an open account, the skipped bank account's history is caught up into it alone", async () => {
-        const { ctx } = await setUp("rm");
-        await ctx.call("POST", "/api/import", {});
-        // Something deleted from Checking meanwhile must stay deleted.
-        await actual.deleteTransaction((await actual.getTransactions(checking, "2000-01-01", "2100-01-01")).find((t) => t.imported_id === "rm-chk-1").id);
-
-        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [card]: { plaidAccountId: "acc-card", startDate: "2025-03-01" } });
-        assert.deepEqual(itemOf(ctx).replay, { "acc-card": true });
-        assert.deepEqual(itemOf(ctx).skipped, {});
-
-        ctx.plaid.syncPages["rm-1"] = { added: [tx("rm-card-2", "acc-card", "2025-06-20", 4)], next_cursor: "rm-2" };
-        const run = (await ctx.call("POST", "/api/import", {})).body;
-        assert.equal(run.ok, true, run.errors.join("; "));
-        const cardIds = await idsIn(card);
-        assert.ok(cardIds.includes("rm-card-1") && cardIds.includes("rm-card-2"), "caught up plus the new one");
-        assert.ok(!cardIds.includes("rm-card-old"), "the catch-up respects the start date");
-        assert.ok(!(await idsIn(checking)).includes("rm-chk-1"), "Checking wasn't re-processed");
-        assert.deepEqual(itemOf(ctx).replay, {}, "caught up once");
-        assert.equal(itemOf(ctx).cursor, "rm-2");
-    });
-
-    test("reopening the Actual account catches it up too, on the import after it's noticed", async () => {
-        const { ctx, oldCard } = await setUp("ro");
-        await ctx.call("POST", "/api/import", {});
-        await actual.reopenAccount(oldCard);
-
-        ctx.plaid.syncPages["ro-1"] = { next_cursor: "ro-2" };
-        await ctx.call("POST", "/api/import", {});
-        assert.deepEqual(itemOf(ctx).replay, { "acc-card": true }, "noticed the account is open again");
-
-        ctx.plaid.syncPages["ro-2"] = { next_cursor: "ro-3" };
-        await ctx.call("POST", "/api/import", {});
-        const ids = await idsIn(oldCard);
-        assert.ok(ids.includes("ro-card-1") && ids.includes("ro-card-old"), "history caught up (no start date: all of it)");
-        assert.deepEqual(itemOf(ctx).replay, {});
-    });
-
-    test("set to Not imported, the skipped bank account is forgotten", async () => {
-        const { ctx } = await setUp("ni");
-        await ctx.call("POST", "/api/import", {});
-        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
-        assert.deepEqual(itemOf(ctx).skipped, {});
-        assert.deepEqual(itemOf(ctx).replay ?? {}, {});
-    });
-
-    test("Re-import history clears pending catch-ups, since it re-imports everything", async () => {
-        const { ctx } = await setUp("rh");
-        await ctx.call("POST", "/api/import", {});
-        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [card]: "acc-card" });
-        assert.deepEqual(itemOf(ctx).replay, { "acc-card": true });
-        await ctx.call("POST", "/api/banks/item-1/reimport", {});
-        assert.equal(itemOf(ctx).replay, undefined);
-        assert.equal(itemOf(ctx).skipped, undefined);
-        assert.equal(itemOf(ctx).cursor, null);
-    });
-
     test("a mapping to a deleted Actual account is skipped the same way", async () => {
-        const ctx = await makeApp();
-        await configure(ctx);
-        await linkBank(ctx);
-        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", "deleted-acct-id": "acc-card" });
-        ctx.plaid.syncPages[""] = { added: [tx("da-chk-1", "acc-chk", "2025-06-01", 1), tx("da-card-1", "acc-card", "2025-06-01", 2)], next_cursor: "da-1" };
+        const { ctx } = await setUp("da", "deleted-acct-id");
         const run = (await ctx.call("POST", "/api/import", {})).body;
         assert.match(run.notes.join(" "), /Skipped Plaid Card: its Actual account was deleted/);
-        assert.deepEqual(itemOf(ctx).skipped, { "acc-card": true });
         assert.equal(itemOf(ctx).cursor, "da-1");
     });
 
+    test("the manual fix brings back what was missed: point it at an open account, then Re-import history", async () => {
+        const { ctx } = await setUp("mf");
+        await ctx.call("POST", "/api/import", {});
+        assert.ok(!(await idsIn(card)).includes("mf-card-1"), "skipped meanwhile");
+
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [card]: "acc-card" });
+        await ctx.call("POST", "/api/banks/item-1/reimport", {});
+        const run = (await ctx.call("POST", "/api/import", {})).body;
+        assert.equal(run.ok, true, run.errors.join("; "));
+        assert.ok((await idsIn(card)).includes("mf-card-1"), "the missed transaction arrived");
+        assert.equal((await idsIn(checking)).filter((id) => id === "mf-chk-1").length, 1, "nothing duplicated in the other account");
+    });
+
     test("the accounts list includes closed accounts, so their mappings can be shown and removed", async () => {
-        const { ctx, oldCard } = await setUp("ls");
-        const listed = (await ctx.call("GET", "/api/actual/accounts")).body.find((a) => a.id === oldCard);
+        const { ctx, skippedTarget } = await setUp("ls");
+        const listed = (await ctx.call("GET", "/api/actual/accounts")).body.find((a) => a.id === skippedTarget);
         assert.equal(listed.closed, true);
     });
 });

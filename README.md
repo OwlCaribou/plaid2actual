@@ -19,7 +19,7 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
    - Each mapped account has a **start date**: imports skip new transactions dated before it, so history you already have in Actual isn't imported twice. It's suggested for you as the day after the account's newest transaction in Actual; leave it empty to get all the history Plaid has (up to 2 years).
    - Sync progress is only saved after Actual has synced, so a failed run is simply retried next time.
    - Transactions you've **reconciled** (locked) in Actual are never changed or deleted by an import.
-   - A bank account mapped to an Actual account you closed or deleted is skipped (the bank's other accounts keep importing). It stays visible on **Account mapping**: point it at an open account, or reopen the Actual account, and the transactions it missed are caught up into it alone.
+   - A bank account mapped to an Actual account you closed or deleted is skipped (the bank's other accounts keep importing), and the import says so. Its transactions aren't imported while it's skipped. To get them, point it at an open account on **Account mapping**, then click **Re-import history** on the bank: transactions already in Actual aren't duplicated, so only the missing ones come in.
 
 ## Prerequisites
 
