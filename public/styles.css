@@ -247,9 +247,12 @@ td select { min-width: 220px; }
 
 .bank { display: grid; gap: var(--s4); }
 .bank__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); }
-.bank__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); min-width: 0; }
+.bank__title { display: flex; flex: 1 1 12rem; align-items: center; gap: var(--s3); min-width: 0; }
+/* A long bank name is cut short (full name on hover) so the buttons stay on the same line in every card. */
+.bank__title h2 { min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bank__title > :not(h2) { flex: none; white-space: nowrap; }
 .bank__meta { color: var(--muted); font-size: 0.88rem; }
-.bank__actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.bank__actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-left: auto; }
 .accounts { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--border); }
 .accounts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s3) 0; border-bottom: 1px solid var(--border); }
 .accounts li:last-child { border-bottom: 0; padding-bottom: 0; }

@@ -164,7 +164,7 @@ function renderBank(bank, ctx) {
     return card(h("article", { class: "bank", "aria-label": bank.bank },
         h("div", { class: "bank__head" },
             h("div", { class: "bank__title" },
-                h("h2", {}, bank.bank),
+                h("h2", { title: bank.bank }, bank.bank),
                 bankStatus(bank),
                 h("span", { class: "bank__meta" }, `Linked ${date(bank.linkedAt)}`)),
             h("div", { class: "bank__actions" }, relinkBtn, refreshBtn, reimportBtn, unlinkBtn)),
