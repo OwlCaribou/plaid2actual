@@ -215,8 +215,8 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
         const mappings = { [ctx.actualChecking]: ctx.plaidChecking.id };
         if (ctx.plaidSecond) mappings[ctx.actualSavings] = ctx.plaidSecond.id;
         const m = ok(await call("PUT", "/api/mappings", mappings), "mappings");
-        assert.equal(m[ctx.actualChecking], ctx.plaidChecking.id);
-        if (ctx.plaidSecond) assert.equal(m[ctx.actualSavings], ctx.plaidSecond.id);
+        assert.equal(m[ctx.actualChecking].plaidAccountId, ctx.plaidChecking.id);
+        if (ctx.plaidSecond) assert.equal(m[ctx.actualSavings].plaidAccountId, ctx.plaidSecond.id);
     });
 
     test("the first import brings the bank's history into Actual", async () => {

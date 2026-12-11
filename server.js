@@ -173,7 +173,7 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         api.get("/api/mappings", async (r) => service.getMappings(id(r)));
         api.put("/api/mappings", async (r) => service.setMappings(id(r), r.body));
 
-        api.post("/api/import", async (r) => service.importNow(id(r), { since: r.body?.since || undefined, actualAccountId: r.body?.actualAccountId || undefined }));
+        api.post("/api/import", async (r) => service.importNow(id(r), { actualAccountId: r.body?.actualAccountId || undefined }));
         api.get("/api/runs", async (r) => service.listRuns(id(r)));
         api.post("/api/check", async (r) => service.checkBalances(id(r)));
     });

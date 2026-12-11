@@ -63,11 +63,10 @@ function scheduleForm(ctx, settings, status) {
 
 function importForm(ctx, ready) {
     const error = errorSlot();
-    const since = h("input", { type: "date" });
     const run = h("button", { class: "btn btn--primary", type: "submit", disabled: !ready }, "Import now");
     const form = h("form", { class: "form" },
         !ready && callout("info", h("p", {}, "Finish setting up (Plaid, Actual, a linked bank and at least one mapped account) to import.")),
-        field({ id: "import-since", label: "Skip transactions before (optional)", hint: "Only affects transactions plaid2actual hasn't seen yet, such as a new bank's history.", control: since }),
+        h("p", { class: "muted" }, "Imports everything new since the last import. Where a bank account's history starts is set by its start date on ", h("a", { href: "#mapping" }, "Account mapping"), "."),
         error.el,
         h("div", { class: "form__actions" }, run));
     form.addEventListener("submit", async (e) => {
@@ -75,7 +74,7 @@ function importForm(ctx, ready) {
         error.clear();
         await busy(run, "Importing…", async () => {
             try {
-                const result = await api("POST", "/api/import", { since: since.value || undefined });
+                const result = await api("POST", "/api/import", {});
                 toast(result.ok ? `Import finished: ${runSummary(result)}.` : "Import finished with errors.", result.ok ? "ok" : "danger");
                 ctx.rerender();
             } catch (err) {
