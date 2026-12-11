@@ -5,8 +5,6 @@ services:
       - "3000:3000"
     volumes:
       - ./config:/config
-    environment:
-      - DAYS_BACK_TO_SYNC=730
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

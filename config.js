@@ -30,17 +30,3 @@ export function plaidEnvFromEnv(env = process.env) {
     if (value !== "sandbox") throw new ConfigError(`PLAID2ACTUAL_TEST_PLAID_ENV can only be "sandbox" (got "${value}")`);
     return "sandbox";
 }
-
-/**
- * DAYS_BACK_TO_SYNC: how many days of history to import from a newly linked bank (Plaid allows 1–730).
- * Requested from Plaid when the bank is linked, and applied on each bank's first import.
- */
-export function daysBackToSyncFromEnv(env = process.env) {
-    const raw = env.DAYS_BACK_TO_SYNC;
-    if (raw === undefined || raw.trim() === "") return 730;
-    const days = Number(raw);
-    if (!Number.isInteger(days) || days < 1 || days > 730) {
-        throw new ConfigError(`DAYS_BACK_TO_SYNC must be a whole number of days from 1 to 730 (got "${raw}")`);
-    }
-    return days;
-}

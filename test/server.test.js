@@ -525,7 +525,7 @@ describe("mappings", () => {
         assert.equal((await ctx.call("PUT", "/api/mappings", [])).status, 400);
 
         const r = await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [card]: null });
-        assert.deepEqual(r.body, { [checking]: "acc-chk" });
+        assert.deepEqual(r.body, { [checking]: { plaidAccountId: "acc-chk", startDate: null } });
         assert.equal((await ctx.call("GET", "/api/banks")).body.banks[0].accounts[0].mappedTo, checking);
     });
 });
@@ -535,15 +535,14 @@ describe("import", () => {
         const ctx = await makeApp();
         await configure(ctx);
         const { itemId } = await linkBank(ctx);
-        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [card]: "acc-card" });
-
-        assert.equal((await ctx.call("POST", "/api/import", { since: "07/01/2025" })).status, 400);
+        // Checking already has history in Actual up to 2024-12-31: start its first import after that.
+        await ctx.call("PUT", "/api/mappings", { [checking]: { plaidAccountId: "acc-chk", startDate: "2025-01-01" }, [card]: "acc-card" });
 
         ctx.plaid.syncPages[""] = {
             added: [tx("srv-1", "acc-chk", "2025-06-01", 12.5), tx("srv-2", "acc-card", "2025-06-02", 40), tx("srv-old", "acc-chk", "2024-01-01", 1)],
             next_cursor: "cur-1",
         };
-        let r = await ctx.call("POST", "/api/import", { since: "2025-01-01" });
+        let r = await ctx.call("POST", "/api/import", {});
         assert.equal(r.status, 200, JSON.stringify(r.body));
         assert.equal(r.body.ok, true);
         assert.equal(r.body.trigger, "manual");
@@ -697,7 +696,7 @@ describe("review fixes", () => {
         ctx.plaid.accounts = ctx.plaid.accounts.slice(0, 1); // the card is no longer shared
         const r = await ctx.call("POST", `/api/banks/${itemId}/relinked`, {});
         assert.deepEqual(r.body, { bank: "Test Bank", accounts: 1 });
-        assert.deepEqual((await ctx.call("GET", "/api/mappings")).body, { [checking]: "acc-chk" });
+        assert.deepEqual((await ctx.call("GET", "/api/mappings")).body, { [checking]: { plaidAccountId: "acc-chk", startDate: null } });
     });
 
     for (const [name, accountMasks] of [["null", null], ["an object", { a: 1 }], ["numbers", [1111]]]) {
@@ -854,44 +853,64 @@ describe("password-protected credentials", () => {
 
 });
 
-describe("DAYS_BACK_TO_SYNC", () => {
-    test("is the history requested from Plaid when linking a bank", async () => {
-        const ctx = await makeApp({ daysBackToSync: 90 });
+describe("start dates", () => {
+    test("each Actual account's newest transaction suggests its start date", async () => {
+        const ctx = await makeApp();
         await configure(ctx);
-        await ctx.call("POST", "/api/plaid/link-token", { mode: "new" });
-        assert.deepEqual(ctx.plaid.calls.at(-1).req.transactions, { days_requested: 90 });
+        // Give the card account a known newest transaction.
+        await actual.importTransactions(card, [{ date: "2025-03-14", amount: -100, payee_name: "Existing", imported_id: "manual-card-1" }]);
+        const accounts = (await ctx.call("GET", "/api/actual/accounts")).body;
+        const cardRow = accounts.find((a) => a.id === card);
+        assert.ok(cardRow.lastTransactionDate >= "2025-03-14");
+        const next = new Date(Date.parse(`${cardRow.lastTransactionDate}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+        assert.equal(cardRow.suggestedStartDate, next, "the day after the newest transaction");
     });
 
-    test("limits a bank's first import, but not later ones", async () => {
-        // The test clock is 2025-07-01, so 30 days back is 2025-06-01.
-        const ctx = await makeApp({ daysBackToSync: 30 });
+    test("only the first import of each account is limited by its start date", async () => {
+        const ctx = await makeApp();
         await configure(ctx);
         await linkBank(ctx);
-        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+        await ctx.call("PUT", "/api/mappings", {
+            [checking]: { plaidAccountId: "acc-chk", startDate: "2025-06-01" },
+            [card]: { plaidAccountId: "acc-card", startDate: null },
+        });
 
         ctx.plaid.syncPages[""] = {
-            added: [tx("dbs-recent", "acc-chk", "2025-06-15", 1), tx("dbs-old", "acc-chk", "2025-04-01", 2)],
-            next_cursor: "dbs-1",
+            added: [
+                tx("sd-chk-new", "acc-chk", "2025-06-15", 1), tx("sd-chk-old", "acc-chk", "2025-04-01", 2),
+                tx("sd-card-old", "acc-card", "2025-04-01", 3),
+            ],
+            next_cursor: "sd-1",
         };
         let run = (await ctx.call("POST", "/api/import", {})).body;
-        assert.deepEqual(run.accounts.map((a) => [a.added, a.skipped]), [[1, 1]], "the old transaction is skipped on the first import");
+        const by = (r) => Object.fromEntries(r.accounts.map((a) => [a.name, [a.added, a.skipped]]));
+        assert.deepEqual(by(run), { Checking: [1, 1], Card: [1, 0] }, "each account uses its own start date; none means all history");
 
-        // Later imports bring in whatever Plaid reports, even if it's dated earlier (e.g. a late-posting transaction).
-        ctx.plaid.syncPages["dbs-1"] = { added: [tx("dbs-late", "acc-chk", "2025-04-02", 3)], next_cursor: "dbs-2" };
+        // Later imports aren't limited (e.g. a late-posting transaction dated before the start date).
+        ctx.plaid.syncPages["sd-1"] = { added: [tx("sd-chk-late", "acc-chk", "2025-04-02", 4)], next_cursor: "sd-2" };
         run = (await ctx.call("POST", "/api/import", {})).body;
-        assert.deepEqual(run.accounts.map((a) => [a.added, a.skipped]), [[1, 0]]);
+        assert.deepEqual(by(run).Checking, [1, 0]);
 
         const ids = (await actual.getTransactions(checking, "2000-01-01", "2100-01-01")).map((t) => t.imported_id);
-        assert.ok(ids.includes("dbs-recent") && ids.includes("dbs-late") && !ids.includes("dbs-old"));
+        assert.ok(ids.includes("sd-chk-new") && ids.includes("sd-chk-late") && !ids.includes("sd-chk-old"));
+        assert.equal((await ctx.call("GET", "/api/banks")).body.banks[0].imported, true, "the UI can show the start date was used");
     });
 
-    test("an explicit, later 'skip before' date still wins on the first import", async () => {
-        const ctx = await makeApp({ daysBackToSync: 60 });
+    for (const [name, startDate] of [["not a date", "06/01/2025"], ["an impossible date", "2025-02-30"], ["a number", 20250601]]) {
+        test(`a start date that's ${name} is rejected`, async () => {
+            const ctx = await makeApp();
+            await configure(ctx);
+            await linkBank(ctx);
+            const r = await ctx.call("PUT", "/api/mappings", { [checking]: { plaidAccountId: "acc-chk", startDate } });
+            assert.equal(r.status, 400);
+            assert.match(r.body.error, /real dates/);
+        });
+    }
+
+    test("linking always asks Plaid for the most history; start dates trim it", async () => {
+        const ctx = await makeApp();
         await configure(ctx);
-        await linkBank(ctx);
-        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
-        ctx.plaid.syncPages[""] = { added: [tx("dbs2-a", "acc-chk", "2025-05-20", 1), tx("dbs2-b", "acc-chk", "2025-06-20", 2)], next_cursor: "x" };
-        const run = (await ctx.call("POST", "/api/import", { since: "2025-06-01" })).body;
-        assert.deepEqual(run.accounts.map((a) => [a.added, a.skipped]), [[1, 1]]);
+        await ctx.call("POST", "/api/plaid/link-token", { mode: "new" });
+        assert.deepEqual(ctx.plaid.calls.at(-1).req.transactions, { days_requested: 730 });
     });
 });

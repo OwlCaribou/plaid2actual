@@ -16,7 +16,7 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
    - **New transactions** are imported, de-duplicated by Plaid's transaction ID, and run through your Actual rules.
    - **Pending transactions** are imported as uncleared. When one posts, the existing Actual transaction is updated in place (new amount and date, marked cleared), so the category and notes you set are kept.
    - **Modified** transactions are updated, and **removed** ones (e.g. a pending charge that dropped off) are deleted.
-   - The first import of a newly linked bank pulls up to `DAYS_BACK_TO_SYNC` days of history (2 years by default). A manual import can start from a later date instead.
+   - Each mapped account has a **start date**: its first import skips anything earlier, so history you already have in Actual isn't imported twice. It's suggested for you as the day after the account's newest transaction in Actual (accounts with no transactions get all the history Plaid has, up to 2 years).
    - Sync progress is only saved after Actual has synced, so a failed run is simply retried next time.
 
 ## Prerequisites
@@ -34,7 +34,7 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
    1. **Plaid settings**: your Plaid client ID and your **Production** secret from [Developers → Keys](https://dashboard.plaid.com/developers/keys). plaid2actual always uses your real banks.
    2. **Actual settings**: your Actual server's URL (as reachable from the container, e.g. `http://actual_server:5006` on the same Docker network) and password, then pick the budget.
    3. **Banks**: link your banks.
-   4. **Account mapping**: choose which Actual account each bank account imports into (create the accounts in Actual first).
+   4. **Account mapping**: choose which Actual account each bank account imports into (create the accounts in Actual first), and check each one's start date.
 
 `/config` holds your settings, linked banks and sync progress. Your Plaid and Actual credentials and bank access tokens are encrypted with a key that only your password can unlock; neither the password nor a hash of it is stored. plaid2actual also keeps no local copy of your budget: it downloads it for each import and deletes it afterwards, along with the Actual server's login token. So a copy of `/config` on its own is useless without the password.
 
@@ -44,7 +44,6 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 
 | Environment Variable | Required | Description |
 |----------------------|----------|-------------|
-| `DAYS_BACK_TO_SYNC`  | No       | Days of history to import from a newly linked bank, 1–730. Plaid fixes a bank's history length when it's linked, so this applies to banks linked afterwards, and limits every bank's first import. Default `730`. |
 | `DEBUG`              | No       | Set to `1` for request logs and the Actual API's internal logging. |
 
 Nothing is required; everything is set in the app.

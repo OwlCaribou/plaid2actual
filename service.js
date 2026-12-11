@@ -14,6 +14,11 @@ export class UserError extends Error {
 
 /** Plaid environments the service can use. Users always get Production; Sandbox is for tests only. */
 const PLAID_ENVS = ["sandbox", "production"];
+/** Days of history to request when a bank is linked: Plaid's maximum. Each account's start date trims it. */
+const DAYS_REQUESTED = 730;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const isDate = (s) => typeof s === "string" && DATE.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
+const dayAfter = (s) => new Date(Date.parse(`${s}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 const MAX_RUNS = 20;
 export const MIN_SYNC_INTERVAL = 15;
 export const DEFAULT_SYNC_INTERVAL = 360;
@@ -71,10 +76,9 @@ const isHttpUrl = (s) => {
  *   plaidFactory?: typeof createPlaidClient,
  *   clock?: () => Date,
  *   plaidEnv?: "production" | "sandbox",
- *   daysBackToSync?: number,
  * }} deps
  */
-export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = "production", daysBackToSync = 730 }) {
+export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = "production" }) {
     // Always Production for users. Only tests pass "sandbox" (there is deliberately no setting or env var for it).
     if (!PLAID_ENVS.includes(plaidEnv)) throw new Error(`Unknown Plaid environment: ${plaidEnv}`);
     const running = new Set();
@@ -255,6 +259,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                 lastError: item.lastError,
                 needsRelink: RELINK_ERROR_CODES.has(item.lastError?.code),
                 accountsFetched: item.accountsFetched !== false,
+                // Has this bank imported yet? Start dates only apply to the first import.
+                imported: Boolean(item.cursor),
                 accounts: Object.entries(state.accounts)
                     .filter(([, a]) => a.itemId === itemId)
                     .map(([id, a]) => ({ id, name: a.name, mask: a.mask, type: a.type, subtype: a.subtype, mappedTo: mappedTo[id] ?? null })),
@@ -284,7 +290,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             request.access_token = cipher.decrypt(item.token);
         } else if (mode === "new") {
             request.products = ["transactions"];
-            request.transactions = { days_requested: daysBackToSync };
+            request.transactions = { days_requested: DAYS_REQUESTED };
         } else {
             throw new UserError('Mode must be "new" or "update".');
         }
@@ -454,38 +460,60 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const cipher = keyFor(userId);
         const user = readUser(userId);
         try {
-            return await actual.withBudget(userId, actualCreds(user, cipher), async (api) =>
-                (await api.getAccounts())
-                    .filter((a) => !a.closed)
-                    .map((a) => ({ id: a.id, name: a.name, offbudget: Boolean(a.offbudget) }))
-            );
+            return await actual.withBudget(userId, actualCreds(user, cipher), async (api) => {
+                const accounts = (await api.getAccounts()).filter((a) => !a.closed);
+                const result = [];
+                for (const a of accounts) {
+                    // The account's newest transaction: importing should start the day after it, to avoid duplicates.
+                    const { data } = await api.aqlQuery(
+                        api.q("transactions").filter({ account: a.id }).select(["date"]).orderBy({ date: "desc" }).limit(1)
+                    );
+                    const lastTransactionDate = data[0]?.date ?? null;
+                    result.push({
+                        id: a.id,
+                        name: a.name,
+                        offbudget: Boolean(a.offbudget),
+                        lastTransactionDate,
+                        suggestedStartDate: lastTransactionDate ? dayAfter(lastTransactionDate) : null,
+                    });
+                }
+                return result;
+            });
         } catch (e) {
             throw external(e);
         }
     }
 
+    /** `{ [actualAccountId]: { plaidAccountId, startDate } }`. startDate (yyyy-MM-dd or null) limits the account's first import. */
     function getMappings(userId) {
         const user = readUser(userId);
         return Object.fromEntries(
-            Object.entries(envState(user, plaidEnv).mappings).map(([actualId, m]) => [actualId, m.plaidAccountId])
+            Object.entries(envState(user, plaidEnv).mappings).map(([actualId, m]) => [actualId, { plaidAccountId: m.plaidAccountId, startDate: m.startDate ?? null }])
         );
     }
 
-    /** Replace all mappings: `{ [actualAccountId]: plaidAccountId | null }`. Each Plaid account maps to one Actual account at most. */
+    /**
+     * Replace all mappings: `{ [actualAccountId]: { plaidAccountId, startDate } | plaidAccountId | null }`.
+     * Each Plaid account maps to one Actual account at most. startDate is optional: transactions dated before it
+     * are skipped on that account's first import (later imports aren't limited).
+     */
     async function setMappings(userId, mappings = {}) {
         if (typeof mappings !== "object" || Array.isArray(mappings) || mappings === null) {
-            throw new UserError("Mappings must be an object of Actual account id → Plaid account id.");
+            throw new UserError("Mappings must be an object of Actual account id → bank account.");
         }
         await updateUser(userId, (user) => {
             const state = envState(user, plaidEnv);
             const next = {};
             const used = new Set();
-            for (const [actualId, plaidAccountId] of Object.entries(mappings)) {
+            for (const [actualId, value] of Object.entries(mappings)) {
+                if (!value) continue;
+                const { plaidAccountId, startDate = null } = typeof value === "string" ? { plaidAccountId: value } : value;
                 if (!plaidAccountId) continue;
                 if (!state.accounts[plaidAccountId]) throw new UserError("Unknown Plaid account in mappings.");
                 if (used.has(plaidAccountId)) throw new UserError("Each bank account can only be mapped to one Actual account.");
+                if (startDate !== null && startDate !== "" && !isDate(startDate)) throw new UserError("Start dates must be real dates (yyyy-MM-dd).");
                 used.add(plaidAccountId);
-                next[actualId] = { plaidAccountId };
+                next[actualId] = { plaidAccountId, startDate: startDate || null };
             }
             state.mappings = next;
         });
@@ -498,20 +526,19 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
      * Import transactions for the user's mapped accounts.
      * Cursors only advance (and errors only clear) once Actual has synced, so a failed run is retried from the same point.
      *
-     * @param {{since?: string, actualAccountId?: string, trigger?: "manual" | "schedule"}} opts
+     * @param {{actualAccountId?: string, trigger?: "manual" | "schedule"}} opts
      */
-    async function importNow(userId, { since, actualAccountId, trigger = "manual" } = {}) {
-        if (since && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new UserError("since must be a date (yyyy-MM-dd).");
+    async function importNow(userId, { actualAccountId, trigger = "manual" } = {}) {
         if (running.has(userId)) throw new UserError("An import is already running.", 409);
         running.add(userId);
         try {
-            return await runImport(userId, { since, actualAccountId, trigger });
+            return await runImport(userId, { actualAccountId, trigger });
         } catch (e) {
             // Setup problems (UserError) are reported to the caller. Anything else (e.g. stored secrets that can't
             // be decrypted) is recorded as a failed run so it shows up in the app and the schedule moves on.
             if (!(e instanceof UserError)) {
                 const at = clock().toISOString();
-                const run = { id: crypto.randomUUID(), at, trigger, since: since ?? null, ok: false, accounts: [], errors: [e.message], notes: [] };
+                const run = { id: crypto.randomUUID(), at, trigger, ok: false, accounts: [], errors: [e.message], notes: [] };
                 await updateUser(userId, (u) => {
                     u.runs = [run, ...u.runs].slice(0, MAX_RUNS);
                     u.sync.lastRunAt = at;
@@ -523,7 +550,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         }
     }
 
-    async function runImport(userId, { since, actualAccountId, trigger }) {
+    async function runImport(userId, { actualAccountId, trigger }) {
         const cipher = keyFor(userId);
         const user = readUser(userId);
         const plaid = plaidFor(user, cipher);
@@ -539,7 +566,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             if (!groups.length) throw new UserError("That Actual account isn't mapped.", 404);
         }
 
-        const run = { id: crypto.randomUUID(), at: clock().toISOString(), trigger, since: since ?? null, ok: true, accounts: [], errors: [], notes: [] };
+        const run = { id: crypto.randomUUID(), at: clock().toISOString(), trigger, ok: true, accounts: [], errors: [], notes: [] };
         const itemResults = new Map(); // itemId → {updates} | {error}
 
         for (const [itemId] of groups) {
@@ -558,13 +585,9 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             }
         }
 
-        // A bank's first import (no cursor yet) only takes the last DAYS_BACK_TO_SYNC days, even if Plaid has more
-        // (its history length is fixed when the bank is linked). An explicit, later `since` still wins.
-        const cutoff = new Date(clock().getTime() - daysBackToSync * 86_400_000).toISOString().slice(0, 10);
-        const sinceFor = (itemId) => {
-            if (state.items[itemId].cursor) return since;
-            return since && since > cutoff ? since : cutoff;
-        };
+        // On a bank's first import (no cursor yet), each account only takes transactions from its start date on, so
+        // history already in Actual isn't imported again. Later imports aren't limited (late-posting transactions).
+        const sinceFor = (itemId, actualId) => (state.items[itemId].cursor ? undefined : state.mappings[actualId]?.startDate || undefined);
 
         const okItems = new Set();
         const toApply = groups.filter(([itemId]) => itemResults.get(itemId)?.updates);
@@ -578,7 +601,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                         for (const { actualId, plaidAccountId } of maps) {
                             const name = names[actualId] ?? actualId;
                             try {
-                                const result = await applyPlaidChanges(api, actualId, state.items[itemId].bank, changesForAccount(updates, plaidAccountId), { since: sinceFor(itemId) });
+                                const result = await applyPlaidChanges(api, actualId, state.items[itemId].bank, changesForAccount(updates, plaidAccountId), { since: sinceFor(itemId, actualId) });
                                 run.accounts.push({ actualAccountId: actualId, name, added: result.added, updated: result.updated, removed: result.removed, skipped: result.skippedBeforeSince });
                                 for (const err of result.errors) run.errors.push(`${name}: ${err.message}`);
                                 // Don't advance past transactions Actual rejected; re-importing is safe (deduped by id).
