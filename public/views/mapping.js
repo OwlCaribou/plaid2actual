@@ -5,13 +5,14 @@ import { pageHeader, emptyState, errorSlot, busy, toast } from "../lib/ui.js";
 import { mask, date } from "../lib/format.js";
 
 /**
- * The start date for a bank account moving from a closed or deleted Actual account (`from`) to an open one: the old
- * account's newest transaction date, that day included so late transactions from it aren't lost. Nothing is guessed
- * for a deleted account (its transactions are gone). The open account's own dates are only reported (`newerHere`):
- * they may be unrelated, and using them could skip the missed transactions.
+ * The start date for a bank account moving from a closed or deleted Actual account (`from`) to an open one: the date
+ * of the old account's newest bank transaction (manual entries, like the transfer Actual adds on closing, don't
+ * count), that day included so late transactions from it aren't lost. Nothing is guessed for a deleted account (its
+ * transactions are gone); saving then requires a date. The open account's own dates are only reported
+ * (`newerHere`): they may be unrelated, and using them could skip the missed transactions.
  */
 export function movedStartDate(from, target) {
-    const startDate = from.missing ? "" : (from.lastTransactionDate ?? "");
+    const startDate = from.missing ? "" : (from.lastImportedDate ?? "");
     return { startDate, newerHere: Boolean(target.lastTransactionDate && target.lastTransactionDate > startDate) };
 }
 
@@ -78,7 +79,7 @@ export async function render(ctx) {
             }
             if (acct.missing || acct.closed) {
                 // Imports skip closed or deleted accounts; the only useful action here is removing the mapping.
-                mount(startCell, h("span", { class: "muted" }, "Skipped while the account is " + (acct.missing ? "deleted" : "closed") + ". To import this bank account elsewhere: set this row to Not imported, choose the bank account on an open account's row (its start date is filled in for you), save, then click Re-import history on the bank."));
+                mount(startCell, h("span", { class: "muted" }, "Skipped while the account is " + (acct.missing ? "deleted" : "closed") + ". To import this bank account elsewhere: set this row to Not imported, choose the bank account on an open account's row and check its start date, save, then click Re-import history on the bank."));
                 return;
             }
             // Keep the saved date for the same bank account; a new choice starts from the suggestion.
@@ -88,15 +89,17 @@ export async function render(ctx) {
             if (from) {
                 const { startDate, newerHere } = movedStartDate(from, acct);
                 dateInput.value = startDate;
+                dateInput.required = true;
                 const old = from.missing ? "the deleted account" : `"${from.name}"`;
                 mount(startCell, dateInput, h("div", { class: "field__hint" },
-                    from.missing
-                        ? "Moving from a deleted account: enter the date of the last transaction from it that you still have. Empty imports all history. "
-                        : `Moving from ${old}: filled in with the date of its newest transaction. `,
+                    from.missing || !startDate
+                        ? `Moving from ${old}: enter the date of the last transaction from this bank account that you still have (required). `
+                        : `Moving from ${old}: filled in with the date of its newest bank transaction. `,
                     newerHere ? `This account already has transactions up to ${date(`${acct.lastTransactionDate}T12:00:00`)}: if some came from this bank account, a later date avoids duplicating them. ` : "",
                     `After Re-import history, delete any duplicates from that day. A pending transaction left in ${old} can be deleted once its posted version shows up here.`));
                 return;
             }
+            dateInput.required = false;
             dateInput.value = keep ? (saved.startDate ?? "") : (acct.suggestedStartDate ?? "");
             mount(startCell, dateInput, h("div", { class: "field__hint" }, latest, ". Empty imports all history."));
         }

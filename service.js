@@ -505,12 +505,19 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                         api.q("transactions").filter({ account: a.id, date: { $lte: tomorrow } }).select(["date"]).orderBy({ date: "desc" }).limit(1)
                     );
                     const lastTransactionDate = data[0]?.date ?? null;
+                    // The newest transaction that came from a bank (has a bank ID), ignoring manual entries such as the
+                    // transfer Actual adds when an account is closed. A bank account moving off a closed account
+                    // starts from here.
+                    const imported = await api.aqlQuery(
+                        api.q("transactions").filter({ account: a.id, imported_id: { $ne: null }, date: { $lte: tomorrow } }).select(["date"]).orderBy({ date: "desc" }).limit(1)
+                    );
                     result.push({
                         id: a.id,
                         name: a.name,
                         offbudget: Boolean(a.offbudget),
                         closed: Boolean(a.closed),
                         lastTransactionDate,
+                        lastImportedDate: imported.data[0]?.date ?? null,
                         suggestedStartDate: lastTransactionDate ? dayAfter(lastTransactionDate) : null,
                     });
                 }
@@ -646,7 +653,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                             // (change the mapping, then Re-import history), which the note explains.
                             if (!target || target.closed) {
                                 const bankAccount = state.accounts[plaidAccountId]?.name ?? "A bank account";
-                                run.notes.push(`Skipped ${bankAccount}: its Actual account ${target ? `"${target.name}" is closed` : "was deleted"}, so its transactions aren't imported. To get them: on Account mapping, set that account's row to Not imported and choose ${bankAccount} on an open account's row (its start date is filled in with the old account's last transaction date), save, then click Re-import history on the bank. Then delete any duplicates from that day. A pending transaction left in the old account can be deleted once its posted version shows up in the new one. Changing the mapping alone doesn't bring the transactions back, and transactions you deleted from the bank's other accounts can come back too.`);
+                                run.notes.push(`Skipped ${bankAccount}: its Actual account ${target ? `"${target.name}" is closed` : "was deleted"}, so its transactions aren't imported. To get them: on Account mapping, set that account's row to Not imported and choose ${bankAccount} on an open account's row (check its start date: it's filled in with the old account's newest bank transaction date), save, then click Re-import history on the bank. Then delete any duplicates from that day. A pending transaction left in the old account can be deleted once its posted version shows up in the new one. Changing the mapping alone doesn't bring the transactions back, and transactions you deleted from the bank's other accounts can come back too.`);
                                 continue;
                             }
                             const name = target.name;

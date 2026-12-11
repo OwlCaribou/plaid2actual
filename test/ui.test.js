@@ -89,10 +89,10 @@ test("moving a bank account off a closed or deleted account: the start date come
     const { movedStartDate } = await import("../public/views/mapping.js");
     const cases = [
         // [old account, open account, expected]
-        [{ lastTransactionDate: "2025-01-10" }, { lastTransactionDate: null }, { startDate: "2025-01-10", newerHere: false }],
-        [{ lastTransactionDate: "2025-01-10" }, { lastTransactionDate: "2025-06-01" }, { startDate: "2025-01-10", newerHere: true }],
-        [{ lastTransactionDate: "2025-01-10" }, { lastTransactionDate: "2024-12-01" }, { startDate: "2025-01-10", newerHere: false }],
-        [{ lastTransactionDate: null }, { lastTransactionDate: null }, { startDate: "", newerHere: false }],
+        [{ lastImportedDate: "2025-01-10", lastTransactionDate: "2025-02-01" }, { lastTransactionDate: null }, { startDate: "2025-01-10", newerHere: false }],
+        [{ lastImportedDate: "2025-01-10" }, { lastTransactionDate: "2025-06-01" }, { startDate: "2025-01-10", newerHere: true }],
+        [{ lastImportedDate: "2025-01-10" }, { lastTransactionDate: "2024-12-01" }, { startDate: "2025-01-10", newerHere: false }],
+        [{ lastImportedDate: null, lastTransactionDate: "2025-02-01" }, { lastTransactionDate: null }, { startDate: "", newerHere: false }],
         [{ missing: true }, { lastTransactionDate: "2025-06-01" }, { startDate: "", newerHere: true }],
         [{ missing: true }, { lastTransactionDate: null }, { startDate: "", newerHere: false }],
     ];
