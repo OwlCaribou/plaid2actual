@@ -101,7 +101,8 @@ const EXCHANGE_TIMEOUT_SECONDS = 300;
  */
 function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
     const unlink = `If it's really a different login (for example a joint account under another name), unlink ${bank} first. That doesn't give its connection back, so linking the other login afterwards uses one more of your plan's connections.`;
-    const unloaded = alsoUnloaded ? ` Another login at ${bank} hasn't loaded its accounts either, so use Refresh accounts on it too.` : "";
+    // Which login is meant can't be told apart on the page (same bank name), so say to do it for each.
+    const unloaded = alsoUnloaded ? ` This account may instead belong to another login at ${bank} whose accounts haven't loaded yet: use Refresh accounts on each ${bank} login on Banks, then try again.` : "";
     const refused = "Nothing was linked and no connection was used.";
     switch (reason) {
         case "same-account":
@@ -109,11 +110,11 @@ function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
                 ? `${bank} already shared ${account ? `"${account}"` : "an account like this one"} through an earlier link and then stopped sharing it, so this login was refused and no connection was used. To import it, use Relink on ${bank} and share it again. ${unlink}${unloaded}`
                 : `${bank} is already linked${account ? ` (it shares "${account}")` : ""}, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it. ${unlink}`;
         case "accounts-unknown":
-            return `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. ${refused} Use Refresh accounts on ${bank} first; if it's the same login, use Relink instead. ${unlink}`;
+            return `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. ${refused} Use Refresh accounts on ${bank} first (it's free), then link again. If it's the same login, use Relink instead. If it's still refused after refreshing: ${unlink}`;
         case "no-accounts":
             return `${bank} is already linked but shares no accounts, so this login can't be checked against it. ${refused} If it's the same login, use Relink on ${bank} to share its accounts. ${unlink}`;
         default: // unverifiable
-            return `This may be ${bank}, which is already linked: Plaid didn't share enough about the accounts to tell them apart. ${refused} To log in to ${bank} again, use Relink on it. ${unlink}`;
+            return `This may be ${bank}, which is already linked: Plaid didn't share enough about the accounts to tell them apart. ${refused} To log in to ${bank} again, use Relink on it.`;
     }
 }
 
@@ -452,7 +453,10 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const state = envState(user, env);
 
         const duplicate = findDuplicateItem(state, institutionId, linkAccounts);
-        if (duplicate) return { linked: false, duplicate: true, reason: duplicate.reason, bank: state.items[duplicate.itemId].bank, message: duplicateMessage(duplicate, state.items[duplicate.itemId].bank) };
+        if (duplicate) {
+            const bank = state.items[duplicate.itemId].bank;
+            return { linked: false, duplicate: true, reason: duplicate.reason, bank, message: duplicateMessage(duplicate, bank) };
+        }
 
         let exchanged;
         try {

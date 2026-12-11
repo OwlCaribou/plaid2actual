@@ -120,6 +120,6 @@ export function findDuplicateItem(state, institutionId, incoming) {
         if ([...current, ...earlier].some(blank)) unverifiable = true;
     }
     // A definite earlier match is proof, so it comes first; if another login hasn't loaded its accounts, say so too.
-    if (previous) return unknown ? { ...previous, alsoUnloaded: true } : previous;
+    if (previous) return unknown && unknown.itemId !== previous.itemId ? { ...previous, alsoUnloaded: true } : previous;
     return unknown ?? none ?? (unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null);
 }

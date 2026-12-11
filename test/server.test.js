@@ -1238,9 +1238,10 @@ describe("never linking the same bank login twice", () => {
         ["it shares the account now", {}, [{ name: "Plaid Checking", mask: "1111" }], "same-account", [/already linked \(it shares "Plaid Checking"\).*use Relink on it\./, COST]],
         ["it shared the account before", { accounts: {}, knownAccounts: [{ name: "Plaid Card", mask: "2222" }] }, [{ name: "Plaid Card", mask: "2222" }], "same-account", [/already shared "Plaid Card" through an earlier link.*Relink on Test Bank and share it again\./, COST]],
         ["it shared a nameless account before", { accounts: {}, knownAccounts: [{ name: "", mask: "4444" }] }, [{ name: "Anything", mask: "4444" }], "same-account", [/already shared "4444" through an earlier link/, COST]],
-        ["its accounts haven't loaded", { accountsFetched: false }, [{ name: "Savings", mask: "9999" }], "accounts-unknown", [/Use Refresh accounts on Test Bank first; if it's the same login, use Relink instead\./, COST]],
+        ["its accounts haven't loaded", { accountsFetched: false }, [{ name: "Savings", mask: "9999" }], "accounts-unknown", [/Use Refresh accounts on Test Bank first \(it's free\), then link again\..*If it's still refused after refreshing: .*unlink Test Bank first/, COST]],
         ["it shares no accounts", { accounts: {}, knownAccounts: [] }, [{ name: "Savings", mask: "9999" }], "no-accounts", [/Relink on Test Bank to share its accounts\./, COST]],
-        ["Plaid shares no details", {}, [], "unverifiable", [/Plaid didn't share enough.*Relink on it\./, COST]],
+        ["it shares no accounts and what it shared earlier had no details", { accounts: {}, knownAccounts: [{ name: null, mask: null }] }, [{ name: "Savings", mask: "9999" }], "no-accounts", [/Relink on Test Bank to share its accounts\./, COST]],
+        ["Plaid shares no details", {}, [], "unverifiable", [/Plaid didn't share enough.*Relink on it\./]],
     ];
     for (const [name, stored, accounts, reason, patterns] of messageCases) {
         test(`the refusal when ${name} says what to do and what unlinking costs`, async () => {
@@ -1260,6 +1261,22 @@ describe("never linking the same bank login twice", () => {
             assert.equal(exchanges(ctx), 1);
         });
     }
+
+    test("when another login at the bank hasn't loaded its accounts, the refusal also says to refresh each login", async () => {
+        const ctx = await linked();
+        const userId = ctx.db.read().users[0].id;
+        await ctx.db.update((d) => {
+            const env = d.data[userId].envs.production;
+            env.accounts = {};
+            env.items["item-1"].knownAccounts = [{ name: "Plaid Card", mask: "2222" }];
+            env.items["item-9"] = { institutionId: "ins_1", bank: "Test Bank", token: env.items["item-1"].token, accountsFetched: false, cursor: null, lastError: null };
+        });
+        const r = await exchange(ctx, { accounts: [{ name: "Plaid Card", mask: "2222" }] });
+        assert.equal(r.body.reason, "same-account");
+        assert.match(r.body.message, /already shared "Plaid Card" through an earlier link/);
+        assert.match(r.body.message, /may instead belong to another login at Test Bank whose accounts haven't loaded yet: use Refresh accounts on each Test Bank login on Banks, then try again\./);
+        assert.equal(exchanges(ctx), 1);
+    });
 
     test("a linked bank that shares no accounts: another login there is refused, pointing to Relink", async () => {
         const ctx = await linked();
