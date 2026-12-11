@@ -413,6 +413,21 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
      * Called after Link update mode succeeds: the bank may now share different accounts. The bank's error is
      * cleared only once Plaid confirms it works by returning its accounts.
      */
+    /**
+     * Start a bank's sync over: the next import fetches its history again, from each mapped account's start date.
+     * Keeps the bank, its accounts and mappings, and uses no Plaid connection. Transactions still in Actual are
+     * matched by their Plaid id, so only missing ones (e.g. deleted in Actual) come back.
+     */
+    async function resetItemSync(userId, itemId) {
+        if (running.has(userId)) throw new UserError("An import is running. Try again when it's finished.", 409);
+        await updateUser(userId, (user) => {
+            const item = envState(user, plaidEnv).items[itemId];
+            if (!item) throw new UserError("That bank isn't linked.", 404);
+            item.cursor = null;
+        });
+        return { reset: true };
+    }
+
     function markRelinked(userId, itemId) {
         return refreshItemAccounts(userId, itemId, { clearError: true });
     }
@@ -728,6 +743,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         exchangePublicToken,
         markRelinked,
         refreshItemAccounts,
+        resetItemSync,
         unlinkItem,
         listActualAccounts,
         getMappings,

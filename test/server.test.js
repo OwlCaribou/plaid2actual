@@ -287,7 +287,7 @@ describe("sessions", () => {
         ["GET", "/api/status"], ["GET", "/api/settings/plaid"], ["PUT", "/api/settings/plaid"], ["GET", "/api/settings/actual"],
         ["PUT", "/api/settings/actual"], ["GET", "/api/actual/budgets"], ["PUT", "/api/settings/actual/budget"],
         ["GET", "/api/settings/sync"], ["PUT", "/api/settings/sync"], ["GET", "/api/banks"], ["POST", "/api/plaid/link-token"],
-        ["POST", "/api/plaid/exchange"], ["POST", "/api/banks/x/relinked"], ["DELETE", "/api/banks/x"], ["GET", "/api/actual/accounts"],
+        ["POST", "/api/plaid/exchange"], ["POST", "/api/banks/x/relinked"], ["POST", "/api/banks/x/refresh"], ["POST", "/api/banks/x/reimport"], ["DELETE", "/api/banks/x"], ["GET", "/api/actual/accounts"],
         ["GET", "/api/mappings"], ["PUT", "/api/mappings"], ["POST", "/api/import"], ["GET", "/api/runs"], ["POST", "/api/check"],
     ];
 
@@ -912,5 +912,45 @@ describe("start dates", () => {
         await configure(ctx);
         await ctx.call("POST", "/api/plaid/link-token", { mode: "new" });
         assert.deepEqual(ctx.plaid.calls.at(-1).req.transactions, { days_requested: 730 });
+    });
+});
+
+describe("re-import history", () => {
+    test("brings back transactions deleted in Actual without duplicating the rest, and keeps mappings", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const { itemId } = await linkBank(ctx);
+        await ctx.call("PUT", "/api/mappings", { [checking]: { plaidAccountId: "acc-chk", startDate: "2025-05-01" } });
+        const history = [tx("ri-1", "acc-chk", "2025-05-10", 1), tx("ri-2", "acc-chk", "2025-05-11", 2), tx("ri-old", "acc-chk", "2025-04-01", 3)];
+        ctx.plaid.syncPages[""] = { added: history, next_cursor: "ri-c1" };
+        await ctx.call("POST", "/api/import", {});
+
+        const mine = async () => (await actual.getTransactions(checking, "2000-01-01", "2100-01-01")).filter((t) => t.imported_id?.startsWith("ri-"));
+        // The user clears a transaction in Actual.
+        await actual.deleteTransaction((await mine()).find((t) => t.imported_id === "ri-1").id);
+        assert.deepEqual((await mine()).map((t) => t.imported_id), ["ri-2"]);
+
+        const r = await ctx.call("POST", `/api/banks/${itemId}/reimport`, {});
+        assert.deepEqual(r.body, { reset: true });
+        const userId = ctx.db.read().users[0].id;
+        assert.equal(ctx.db.read().data[userId].envs.production.items[itemId].cursor, null);
+        assert.equal((await ctx.call("GET", "/api/banks")).body.banks[0].imported, false, "Account mapping shows the start date again");
+
+        const run = (await ctx.call("POST", "/api/import", {})).body;
+        assert.equal(run.ok, true, run.errors.join("; "));
+        assert.deepEqual((await mine()).map((t) => t.imported_id).sort(), ["ri-1", "ri-2"], "deleted one back, no duplicates, start date applied again");
+        assert.deepEqual((await ctx.call("GET", "/api/mappings")).body, { [checking]: { plaidAccountId: "acc-chk", startDate: "2025-05-01" } });
+        assert.equal(ctx.plaid.calls.filter((c) => c.op === "exchange").length, 1, "no new connection");
+    });
+
+    test("refuses unknown banks and imports in progress", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const { itemId } = await linkBank(ctx);
+        assert.equal((await ctx.call("POST", "/api/banks/nope/reimport", {})).status, 404);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+        const running = ctx.service.importNow(ctx.db.read().users[0].id, {});
+        assert.equal((await ctx.call("POST", `/api/banks/${itemId}/reimport`, {})).status, 409);
+        await running;
     });
 });

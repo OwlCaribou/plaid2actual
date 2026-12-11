@@ -167,6 +167,7 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         api.post("/api/plaid/exchange", async (r) => service.exchangePublicToken(id(r), r.body));
         api.post("/api/banks/:itemId/relinked", async (r) => service.markRelinked(id(r), r.params.itemId));
         api.post("/api/banks/:itemId/refresh", async (r) => service.refreshItemAccounts(id(r), r.params.itemId));
+        api.post("/api/banks/:itemId/reimport", async (r) => service.resetItemSync(id(r), r.params.itemId));
         api.delete("/api/banks/:itemId", async (r) => service.unlinkItem(id(r), r.params.itemId, r.body ?? {}));
 
         api.get("/api/actual/accounts", async (r) => service.listActualAccounts(id(r)));

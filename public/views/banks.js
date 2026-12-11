@@ -103,6 +103,28 @@ function renderBank(bank, ctx) {
             }
         }));
 
+    const reimportBtn = button("Re-import history", null);
+    reimportBtn.title = "Fetch this bank's history again on the next import. Uses no connection.";
+    reimportBtn.addEventListener("click", async () => {
+        const ok = await confirmDialog({
+            title: `Re-import ${bank.bank}'s history?`,
+            body: [
+                h("p", {}, "The next import fetches this bank's transactions again, starting from each account's start date on Account mapping. Your mappings stay, and no Plaid connection is used."),
+                h("p", {}, "Transactions still in Actual aren't duplicated: they're matched by their bank ID. Only missing ones, such as ones you deleted, come back."),
+                callout("warn", h("p", {}, h("strong", {}, "Back up your budget first: "), "in Actual, Settings → Export data. If anything imports wrongly, you can restore it.")),
+            ],
+            confirmLabel: "Re-import on next import",
+        });
+        if (!ok) return;
+        try {
+            await api("POST", `/api/banks/${encodeURIComponent(bank.itemId)}/reimport`, {});
+            toast(`${bank.bank}'s history will be imported again on the next import. Check the start dates on Account mapping first.`);
+            ctx.rerender();
+        } catch (e) {
+            toast(e.message, "danger");
+        }
+    });
+
     const unlinkBtn = button("Unlink", null, { kind: "danger-outline" });
     unlinkBtn.addEventListener("click", async () => {
         const ok = await confirmDialog({
@@ -132,7 +154,7 @@ function renderBank(bank, ctx) {
                 h("h2", {}, bank.bank),
                 bankStatus(bank),
                 h("span", { class: "bank__meta" }, `Linked ${date(bank.linkedAt)}`)),
-            h("div", { class: "bank__actions" }, relinkBtn, refreshBtn, unlinkBtn)),
+            h("div", { class: "bank__actions" }, relinkBtn, refreshBtn, reimportBtn, unlinkBtn)),
         bank.lastError && callout(bank.needsRelink ? "warn" : "danger",
             h("p", {}, bank.needsRelink ? "The bank needs you to log in again. Imports from it are paused until you do." : bank.lastError.message)),
         bank.accounts.length

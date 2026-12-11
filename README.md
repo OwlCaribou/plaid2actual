@@ -30,11 +30,16 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 1. Download the [docker-compose.yml](https://github.com/OwlCaribou/plaid2actual/blob/main/docker-compose.yml) file. There's nothing to fill in.
 2. Start it: `docker compose up -d`
 3. Open http://localhost:3000 and **create your password**. There is only one account, and **there is no password reset**: the password is the only key to your saved credentials, so store it somewhere safe.
-4. In the app:
+4. **Back up your Actual budget** before the first import: in Actual, Settings → **Export data**. If an import goes wrong (for example, it duplicates transactions you already had), you can restore the backup instead of cleaning up by hand.
+5. In the app:
    1. **Plaid settings**: your Plaid client ID and your **Production** secret from [Developers → Keys](https://dashboard.plaid.com/developers/keys). plaid2actual always uses your real banks.
    2. **Actual settings**: your Actual server's URL (as reachable from the container, e.g. `http://actual_server:5006` on the same Docker network) and password, then pick the budget.
    3. **Banks**: link your banks.
-   4. **Account mapping**: choose which Actual account each bank account imports into (create the accounts in Actual first), and check each one's start date.
+   4. **Account mapping**: choose which Actual account each bank account imports into (create the accounts in Actual first), and check each one's start date: it's suggested as the day after the account's newest transaction in Actual, so history you already have isn't imported twice.
+
+### Importing history again
+
+To bring a bank's history in again (for example after clearing transactions in Actual), click **Re-import history** on the bank in **Banks**. The next import fetches its transactions from each account's start date again. Your mappings stay, and no Plaid connection is used. Transactions still in Actual aren't duplicated, since they're matched by their bank ID; only missing ones come back. Back up your budget first here too.
 
 `/config` holds your settings, linked banks and sync progress. Your Plaid and Actual credentials and bank access tokens are encrypted with a key that only your password can unlock; neither the password nor a hash of it is stored. plaid2actual also keeps no local copy of your budget: it downloads it for each import and deletes it afterwards, along with the Actual server's login token. So a copy of `/config` on its own is useless without the password.
 
@@ -69,6 +74,7 @@ Linking OAuth banks from a desktop browser on `http://localhost` works without a
 
 ## Limitations
 
+- **Back up your Actual budget before the first import and before re-importing history** (Actual: Settings → Export data). Transactions you already had in Actual from another source (entered by hand, a file import, Actual's own bank sync) can't always be recognized, so if a start date is wrong they can end up duplicated.
 - The first import doesn't create a starting balance; add one manually in Actual. The balance check helps you find the right number.
 - Right after linking, Plaid may still be fetching history. If an import says so, wait a few minutes and try again.
 - Investment accounts aren't supported (`/transactions/sync` doesn't cover them).
