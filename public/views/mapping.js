@@ -34,7 +34,8 @@ export async function render(ctx) {
         ...Object.keys(mappings).filter((id) => !knownIds.has(id)).map((id) => ({ id, name: "Deleted Actual account", missing: true })),
     ];
 
-    if (!actualAccounts.some((a) => !a.closed)) {
+    // Only when there's nothing to show at all: closed or deleted mappings still need to be listed so they can be removed.
+    if (!listed.length) {
         return h("div", { style: "display:grid;gap:var(--s6)" },
             pageHeader("Account mapping", "Choose which Actual account each bank account imports into."),
             emptyState("No open accounts in this Actual budget", "Create the accounts in Actual (on or off budget), then come back."));

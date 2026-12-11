@@ -972,7 +972,31 @@ describe("review fixes (2)", () => {
 
         // The import is in flight when the bank's sync position is reset.
         const running = ctx.service.importNow(userId, {});
-        await ctx.db.update((d) => { d.data[userId].envs.production.items[itemId].cursor = null; });
+        // What Re-import history does (it refuses while an import runs, so simulate one that slipped in).
+        await ctx.db.update((d) => {
+            const item = d.data[userId].envs.production.items[itemId];
+            item.cursor = null;
+            item.resets = (item.resets ?? 0) + 1;
+        });
+        await running;
+        assert.equal(ctx.db.read().data[userId].envs.production.items[itemId].cursor, null, "the reset wins");
+    });
+
+    test("a reset during a bank's first import isn't lost, even though the position was empty before too", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const { itemId } = await linkBank(ctx);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+        const userId = ctx.db.read().users[0].id;
+        ctx.plaid.syncPages[""] = { added: [tx("fr-1", "acc-chk", "2025-06-01", 1)], next_cursor: "fr-next" };
+
+        const running = ctx.service.importNow(userId, {});
+        // Like a budget switch that slipped in during the import: position emptied, reset counted.
+        await ctx.db.update((d) => {
+            const item = d.data[userId].envs.production.items[itemId];
+            item.cursor = null;
+            item.resets = (item.resets ?? 0) + 1;
+        });
         await running;
         assert.equal(ctx.db.read().data[userId].envs.production.items[itemId].cursor, null, "the reset wins");
     });
@@ -1003,7 +1027,7 @@ describe("review fixes (2)", () => {
         await ctx.call("PUT", "/api/mappings", { [closedAcct]: "acc-chk", "deleted-acct-id": "acc-card" });
         ctx.plaid.syncPages[""] = { added: [tx("cl-1", "acc-chk", "2025-06-01", 1), tx("cl-2", "acc-card", "2025-06-01", 2)], next_cursor: "cl" };
 
-        const run = (await ctx.call("POST", "/api/import", {})).body;
+        let run = (await ctx.call("POST", "/api/import", {})).body;
         assert.deepEqual(run.accounts, []);
         assert.equal(run.notes.length, 2);
         assert.match(run.notes.join(" "), /closed account "Old Checking"/);
@@ -1012,6 +1036,16 @@ describe("review fixes (2)", () => {
 
         const listed = (await ctx.call("GET", "/api/actual/accounts")).body.find((a) => a.id === closedAcct);
         assert.equal(listed.closed, true, "so the mapping page can show and remove it");
+
+        // The bank's sync position didn't move, so nothing is lost: once the mappings are fixed, the skipped
+        // transactions still arrive.
+        const userId = ctx.db.read().users[0].id;
+        assert.equal(ctx.db.read().data[userId].envs.production.items["item-1"].cursor, null);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [card]: "acc-card" });
+        run = (await ctx.call("POST", "/api/import", {})).body;
+        const ids = [...(await actual.getTransactions(checking, "2000-01-01", "2100-01-01")), ...(await actual.getTransactions(card, "2000-01-01", "2100-01-01"))].map((t) => t.imported_id);
+        assert.ok(ids.includes("cl-1") && ids.includes("cl-2"));
+        assert.equal(ctx.db.read().data[userId].envs.production.items["item-1"].cursor, "cl");
     });
 
     for (const id of ["__proto__", "constructor", "toString"]) {

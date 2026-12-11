@@ -49,8 +49,17 @@ function envState(user, env) {
 function resetForNewBudget(user) {
     for (const state of Object.values(user.envs)) {
         state.mappings = {};
-        for (const item of Object.values(state.items ?? {})) item.cursor = null;
+        for (const item of Object.values(state.items ?? {})) resetItem(item);
     }
+}
+
+/**
+ * Restart a bank's sync from the beginning. The reset counter lets an import that was already running notice the
+ * reset and not save its (now stale) position over it, even when the position was empty before too.
+ */
+function resetItem(item) {
+    item.cursor = null;
+    item.resets = (item.resets ?? 0) + 1;
 }
 
 export const isPlaidConfigured = (user) => Boolean(user.plaid.clientId && user.plaid.secret);
@@ -223,6 +232,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const budget = budgets.find((b) => b.value === budgetId);
         if (!budget) throw new UserError("That budget isn't on your Actual server.");
         await updateUser(userId, (user) => {
+            // Checked again here: an import may have started while the budgets were being listed.
+            if (running.has(userId)) throw new UserError("An import is running. Change the budget when it's finished.", 409);
             if (user.actual.budgetId && user.actual.budgetId !== budget.value) resetForNewBudget(user);
             user.actual.budgetId = budget.value;
             user.actual.budgetName = budget.name;
@@ -426,9 +437,10 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     async function resetItemSync(userId, itemId) {
         if (running.has(userId)) throw new UserError("An import is running. Try again when it's finished.", 409);
         await updateUser(userId, (user) => {
+            if (running.has(userId)) throw new UserError("An import is running. Try again when it's finished.", 409);
             const item = own(envState(user, plaidEnv).items, itemId);
             if (!item) throw new UserError("That bank isn't linked.", 404);
-            item.cursor = null;
+            resetItem(item);
         });
         return { reset: true };
     }
@@ -613,7 +625,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const sinceFor = (actualId) => state.mappings[actualId]?.startDate || undefined;
         // The sync position each bank started from. If it changed meanwhile (Re-import history, a budget switch),
         // this run's position is stale and must not overwrite the reset.
-        const startCursor = Object.fromEntries(groups.map(([itemId]) => [itemId, state.items[itemId].cursor ?? null]));
+        const startResets = Object.fromEntries(groups.map(([itemId]) => [itemId, state.items[itemId].resets ?? 0]));
 
         const okItems = new Set();
         const toApply = groups.filter(([itemId]) => itemResults.get(itemId)?.updates);
@@ -628,7 +640,10 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                             const target = actualAccounts.get(actualId);
                             // Never import into an Actual account that was deleted or closed; the mapping page shows these.
                             if (!target || target.closed) {
-                                run.notes.push(`Skipped a mapping to ${target ? `the closed account "${target.name}"` : "a deleted Actual account"}. Remove or change it on Account mapping.`);
+                                run.notes.push(`Skipped a mapping to ${target ? `the closed account "${target.name}"` : "a deleted Actual account"}. Remove or change it on Account mapping; its transactions will import then.`);
+                                // Keep the bank's sync position, so those transactions aren't lost meanwhile. The bank's
+                                // other accounts are fetched again each run, which is harmless (matched by bank ID).
+                                itemOk = false;
                                 continue;
                             }
                             const name = target.name;
@@ -658,7 +673,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             for (const [itemId, result] of itemResults) {
                 const item = own(s.items, itemId);
                 if (!item) continue; // unlinked meanwhile
-                if ((item.cursor ?? null) !== startCursor[itemId]) continue; // reset meanwhile: keep the reset
+                if ((item.resets ?? 0) !== startResets[itemId]) continue; // reset meanwhile: keep the reset
                 if (result.error) item.lastError = result.error;
                 else if (okItems.has(itemId)) {
                     item.cursor = result.updates.nextCursor;

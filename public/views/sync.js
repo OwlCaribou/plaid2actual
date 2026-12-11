@@ -8,9 +8,11 @@ const PRESETS = [60, 180, 360, 720, 1440];
 
 /** "Checking +3 ~1 −0, Card +1" for a run. */
 export function runSummary(run) {
-    if (!run.accounts?.length) return run.notes?.length ? run.notes.join(" ") : "Nothing imported.";
+    const notes = run.notes?.length ? ` ${run.notes.join(" ")}` : "";
+    if (!run.accounts?.length) return notes ? notes.trim() : "Nothing imported.";
     const total = run.accounts.reduce((n, a) => n + a.added, 0);
-    return `${total} new transaction${total === 1 ? "" : "s"} across ${run.accounts.length} account${run.accounts.length === 1 ? "" : "s"}`;
+    // Notes (e.g. a skipped mapping) always show, even when other accounts imported.
+    return `${total} new transaction${total === 1 ? "" : "s"} across ${run.accounts.length} account${run.accounts.length === 1 ? "" : "s"}.${notes}`;
 }
 
 export async function render(ctx) {
@@ -75,7 +77,7 @@ function importForm(ctx, ready) {
         await busy(run, "Importing…", async () => {
             try {
                 const result = await api("POST", "/api/import", {});
-                toast(result.ok ? `Import finished: ${runSummary(result)}.` : "Import finished with errors.", result.ok ? "ok" : "danger");
+                toast(result.ok ? `Import finished: ${runSummary(result)}` : "Import finished with errors.", result.ok ? "ok" : "danger");
                 ctx.rerender();
             } catch (err) {
                 error.show(err.message);

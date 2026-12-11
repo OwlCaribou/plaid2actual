@@ -74,3 +74,13 @@ test("the UI never renders server text as HTML", () => {
         assert.doesNotMatch(fs.readFileSync(file, "utf8"), /\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML/, path.relative(PUBLIC, file));
     }
 });
+
+test("the import summary always includes notes, such as a skipped mapping", async () => {
+    const { runSummary } = await import("../public/views/sync.js");
+    const note = 'Skipped a mapping to the closed account "Savings". Remove or change it on Account mapping; its transactions will import then.';
+    const one = { name: "Checking", added: 3, updated: 0, removed: 0 };
+    assert.equal(runSummary({ accounts: [one], notes: [note] }), `3 new transactions across 1 account. ${note}`);
+    assert.equal(runSummary({ accounts: [one], notes: [] }), "3 new transactions across 1 account.");
+    assert.equal(runSummary({ accounts: [], notes: [note] }), note);
+    assert.equal(runSummary({ accounts: [], notes: [] }), "Nothing imported.");
+});
