@@ -83,7 +83,7 @@ const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerC
  * @param state the user's state for the Plaid environment ({items, accounts})
  * @param {string} institutionId from Link's metadata
  * @param {{name?: string|null, mask?: string|null}[]} incoming the accounts from Link's metadata
- * @returns {null | {itemId: string, reason: "same-account" | "accounts-unknown" | "no-accounts" | "unverifiable", account?: string | null, previously?: boolean}}
+ * @returns {null | {itemId: string, reason: "same-account" | "accounts-unknown" | "no-accounts" | "unverifiable", account?: string | null, previously?: boolean, alsoUnloaded?: boolean}}
  *   `account` names the matching account, and `previously` says the login no longer shares it (Relink dropped it).
  */
 export function findDuplicateItem(state, institutionId, incoming) {
@@ -98,8 +98,9 @@ export function findDuplicateItem(state, institutionId, incoming) {
     const blank = (a) => { const k = key(a); return !k.mask && !k.name; };
 
     // Look at every login at this bank before choosing the reason, so the most useful one is given: a match with
-    // an account a login shares now beats everything; then a login whose accounts haven't loaded (it could still be
-    // the duplicate), then a match with one it shared before, then "shares none", then "can't tell".
+    // an account a login shares now beats everything; then a match with one it shared before (noting any login whose
+    // accounts haven't loaded, which could still be the duplicate); then "accounts haven't loaded", "shares none"
+    // and "can't tell".
     let previous = null;
     let unknown = null;
     let none = null;
@@ -118,6 +119,7 @@ export function findDuplicateItem(state, institutionId, incoming) {
         else if (!current.length) none ??= { itemId, reason: "no-accounts" };
         if ([...current, ...earlier].some(blank)) unverifiable = true;
     }
-    // A login whose accounts haven't loaded could still be the real duplicate, so it outranks an earlier match.
-    return unknown ?? previous ?? none ?? (unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null);
+    // A definite earlier match is proof, so it comes first; if another login hasn't loaded its accounts, say so too.
+    if (previous) return unknown ? { ...previous, alsoUnloaded: true } : previous;
+    return unknown ?? none ?? (unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null);
 }

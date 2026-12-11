@@ -94,6 +94,29 @@ const isHttpUrl = (s) => {
 /** How long to wait for Plaid to exchange a public token (see exchangePublicToken). */
 const EXCHANGE_TIMEOUT_SECONDS = 300;
 
+/**
+ * Why a new bank login was refused as a possible duplicate, and what to do. Always says no connection was used, and
+ * where unlinking is a way out, that it costs a connection: it doesn't free one, and linking the other login
+ * afterwards uses one more of the plan's connections.
+ */
+function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
+    const unlink = `If it's really a different login (for example a joint account under another name), unlink ${bank} first. That doesn't give its connection back, so linking the other login afterwards uses one more of your plan's connections.`;
+    const unloaded = alsoUnloaded ? ` Another login at ${bank} hasn't loaded its accounts either, so use Refresh accounts on it too.` : "";
+    const refused = "Nothing was linked and no connection was used.";
+    switch (reason) {
+        case "same-account":
+            return previously
+                ? `${bank} already shared ${account ? `"${account}"` : "an account like this one"} through an earlier link and then stopped sharing it, so this login was refused and no connection was used. To import it, use Relink on ${bank} and share it again. ${unlink}${unloaded}`
+                : `${bank} is already linked${account ? ` (it shares "${account}")` : ""}, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it. ${unlink}`;
+        case "accounts-unknown":
+            return `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. ${refused} Use Refresh accounts on ${bank} first; if it's the same login, use Relink instead. ${unlink}`;
+        case "no-accounts":
+            return `${bank} is already linked but shares no accounts, so this login can't be checked against it. ${refused} If it's the same login, use Relink on ${bank} to share its accounts. ${unlink}`;
+        default: // unverifiable
+            return `This may be ${bank}, which is already linked: Plaid didn't share enough about the accounts to tell them apart. ${refused} To log in to ${bank} again, use Relink on it. ${unlink}`;
+    }
+}
+
 export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = "production" }) {
     // Always Production for users. Only tests pass "sandbox" (there is deliberately no setting or env var for it).
     if (!PLAID_ENVS.includes(plaidEnv)) throw new Error(`Unknown Plaid environment: ${plaidEnv}`);
@@ -429,18 +452,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const state = envState(user, env);
 
         const duplicate = findDuplicateItem(state, institutionId, linkAccounts);
-        if (duplicate) {
-            const bank = state.items[duplicate.itemId].bank;
-            const message = {
-                "same-account": duplicate.previously
-                    ? `${bank} already shared ${duplicate.account ? `"${duplicate.account}"` : "an account like this one"} through an earlier link and then stopped sharing it, so this login was refused and no connection was used. To import it, use Relink on ${bank} and share it again. If it's really a different login (for example a joint account under another name), unlink ${bank} first. Unlinking doesn't give the connection back, so linking the other login afterwards uses another.`
-                    : `${bank} is already linked${duplicate.account ? ` (it shares "${duplicate.account}")` : ""}, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it. If it's really a different login (for example a joint account under another name), unlink ${bank} first. Unlinking doesn't give the connection back, so linking the other login afterwards uses another.`,
-                "accounts-unknown": `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. Nothing was linked and no connection was used. Use Refresh accounts on ${bank} first; if it's the same login, use Relink instead.`,
-                "no-accounts": `${bank} is already linked but shares no accounts, so this login can't be checked against it. Nothing was linked and no connection was used. If it's the same login, use Relink on ${bank} to share its accounts; if not, unlink ${bank} first. Unlinking doesn't give the connection back, so linking the other login afterwards uses another.`,
-                unverifiable: `This may be ${bank}, which is already linked: Plaid didn't share enough about the accounts to tell them apart. Nothing was linked and no connection was used. To log in to ${bank} again, use Relink on it.`,
-            }[duplicate.reason];
-            return { linked: false, duplicate: true, reason: duplicate.reason, bank, message };
-        }
+        if (duplicate) return { linked: false, duplicate: true, reason: duplicate.reason, bank: state.items[duplicate.itemId].bank, message: duplicateMessage(duplicate, state.items[duplicate.itemId].bank) };
 
         let exchanged;
         try {
