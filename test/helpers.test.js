@@ -132,6 +132,23 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
         const items = Object.fromEntries(order.map((id) => [id, { institutionId: "ins_1", accountsFetched: false, ...(id === "a" ? { knownAccounts: [{ name: "Savings", mask: "4444" }] } : {}) }]));
         assert.deepEqual(findDuplicateItem({ items, accounts: {} }, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true, alsoUnloaded: true }, order.join());
     }
+    // Whatever the storage order, the same answer comes back (including which login it names).
+    const login = { loaded: { institutionId: "ins_1", accountsFetched: true }, unloaded: { institutionId: "ins_1", accountsFetched: false }, blank: { institutionId: "ins_1", accountsFetched: true } };
+    const orderCases = [
+        // [logins (id → kind), the accounts they share now, what Link reports, expected]
+        [{ a: "unloaded", b: "unloaded" }, {}, [{ name: "X", mask: "1" }], { itemId: "a", reason: "accounts-unknown" }],
+        [{ a: "unloaded", b: "blank" }, {}, [{ name: "X", mask: "1" }], { itemId: "a", reason: "accounts-unknown" }],
+        [{ a: "blank", b: "loaded" }, { b: [{ name: "Y", mask: "2" }] }, [{ name: "X", mask: "1" }], { itemId: "a", reason: "no-accounts" }],
+        [{ a: "loaded", b: "loaded" }, { a: [{ name: null, mask: null }], b: [{ name: "Y", mask: "2" }] }, [{ name: "X", mask: "1" }], { itemId: "a", reason: "unverifiable" }],
+        [{ a: "loaded", b: "loaded" }, { a: [{ name: "Y", mask: "2" }], b: [{ name: "Z", mask: "3" }] }, [{ name: "X", mask: "1" }], null],
+    ];
+    for (const [logins, shares, linking, expected] of orderCases) {
+        for (const order of [Object.keys(logins), Object.keys(logins).reverse()]) {
+            const items = Object.fromEntries(order.map((id) => [id, { ...login[logins[id]] }]));
+            const accounts = Object.fromEntries(order.flatMap((id) => (shares[id] ?? []).map((a, i) => [`${id}${i}`, { itemId: id, ...a }])));
+            assert.deepEqual(findDuplicateItem({ items, accounts }, "ins_1", linking), expected, `${JSON.stringify(logins)} in order ${order}`);
+        }
+    }
     // The same login both unloaded and matching earlier isn't "another login".
     const same1 = { items: { a: { institutionId: "ins_1", accountsFetched: false, knownAccounts: [{ name: "Savings", mask: "4444" }] } }, accounts: {} };
     assert.deepEqual(findDuplicateItem(same1, "ins_1", [{ name: "Savings", mask: "4444" }]), { itemId: "a", reason: "same-account", account: "Savings", previously: true });

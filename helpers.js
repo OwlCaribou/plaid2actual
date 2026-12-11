@@ -87,7 +87,8 @@ const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerC
  *   `account` names the matching account, and `previously` says the login no longer shares it (Relink dropped it).
  */
 export function findDuplicateItem(state, institutionId, incoming) {
-    const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId);
+    // Sorted by id, so the result never depends on the order logins happen to be stored in.
+    const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     if (!sameBank.length) return null;
     const key = (a) => ({ mask: accountKey(a.mask), name: accountKey(a.name) });
     const linking = incoming.map(key);
