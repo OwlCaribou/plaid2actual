@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { PlaidTimeoutError } from "plaid";
 import { createPlaidClient, syncItemTransactions, describeError, plaidErrorCode } from "./plaid.js";
 import { applyPlaidChanges, getBalance, ActualError } from "./actual.js";
 import { linkLanguage, mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, findDuplicateItem, RELINK_ERROR_CODES } from "./helpers.js";
@@ -90,6 +91,9 @@ const isHttpUrl = (s) => {
  *   plaidEnv?: "production" | "sandbox",
  * }} deps
  */
+/** How long to wait for Plaid to exchange a public token (see exchangePublicToken). */
+const EXCHANGE_TIMEOUT_SECONDS = 300;
+
 export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = "production" }) {
     // Always Production for users. Only tests pass "sandbox" (there is deliberately no setting or env var for it).
     if (!PLAID_ENVS.includes(plaidEnv)) throw new Error(`Unknown Plaid environment: ${plaidEnv}`);
@@ -305,6 +309,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             const item = own(state.items, itemId);
             if (!item) throw new UserError("That bank isn't linked.", 404);
             request.access_token = cipher.decrypt(item.token);
+            // Let the user change which accounts the bank shares (it still never creates a new connection).
+            request.update = { account_selection_enabled: true };
         } else if (mode === "new") {
             request.products = ["transactions"];
             request.transactions = { days_requested: DAYS_REQUESTED };
@@ -430,8 +436,13 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
 
         let exchanged;
         try {
-            exchanged = await plaid.item.exchangePublicToken({ public_token: publicToken });
+            // A long timeout here, unlike other requests: if Plaid completes the exchange after we stop waiting, the
+            // connection is used but its access token is lost.
+            exchanged = await plaid.item.exchangePublicToken({ public_token: publicToken }, { timeoutInSeconds: EXCHANGE_TIMEOUT_SECONDS });
         } catch (e) {
+            if (e instanceof PlaidTimeoutError) {
+                throw new UserError("Plaid didn't confirm the link in time. It may have been linked on Plaid's side anyway, using a connection plaid2actual couldn't save. Before linking this bank again, wait a few minutes and check the Items in your Plaid dashboard.", 502);
+            }
             throw external(e, env);
         }
         const { access_token, item_id } = exchanged;

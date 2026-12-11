@@ -86,8 +86,9 @@ function fakePlaid() {
             },
         },
         item: {
-            exchangePublicToken: async ({ public_token }) => {
-                p.calls.push({ op: "exchange", public_token });
+            exchangePublicToken: async ({ public_token }, options) => {
+                p.calls.push({ op: "exchange", public_token, options });
+                if (p.exchangeError) throw p.exchangeError;
                 const n = p.nextItem++;
                 return { access_token: n === 1 ? ACCESS_TOKEN : `${ACCESS_TOKEN}-${n}`, item_id: `item-${n}` };
             },
@@ -1263,6 +1264,18 @@ describe("never linking the same bank login twice", () => {
         assert.equal(Object.keys(ctx.db.read().data[userId].envs.production.items).length, 1);
     });
 
+    test("the exchange waits long, and a timeout says a connection may have been used without saving anything", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const { PlaidTimeoutError } = await import("plaid");
+        ctx.plaid.exchangeError = new PlaidTimeoutError("Timeout exceeded when calling POST /item/public_token/exchange.");
+        const r = await exchange(ctx, { accounts: LINK_ACCOUNTS });
+        assert.equal(r.status, 502);
+        assert.match(r.body.error, /may have been linked on Plaid's side anyway.*check the Items in your Plaid dashboard/);
+        assert.equal(ctx.plaid.calls.find((c) => c.op === "exchange").options.timeoutInSeconds, 300);
+        assert.equal((await ctx.call("GET", "/api/banks")).body.banks.length, 0);
+    });
+
     test("a failed link doesn't block the next one", async () => {
         const ctx = await makeApp();
         await configure(ctx);
@@ -1278,6 +1291,7 @@ describe("never linking the same bank login twice", () => {
         const req = ctx.plaid.calls.filter((c) => c.op === "link").at(-1).req;
         assert.ok(req.access_token, "update mode uses the existing login");
         assert.equal(req.products, undefined);
+        assert.deepEqual(req.update, { account_selection_enabled: true }, "so Relink can change which accounts are shared");
         await ctx.call("POST", `/api/banks/${itemId}/relinked`, {});
         assert.equal(exchanges(ctx), 1);
         assert.equal(await usage(ctx), 1);
