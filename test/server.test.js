@@ -866,7 +866,7 @@ describe("start dates", () => {
         assert.equal(cardRow.suggestedStartDate, next, "the day after the newest transaction");
     });
 
-    test("only the first import of each account is limited by its start date", async () => {
+    test("every import skips new transactions before each account's start date", async () => {
         const ctx = await makeApp();
         await configure(ctx);
         await linkBank(ctx);
@@ -875,25 +875,30 @@ describe("start dates", () => {
             [card]: { plaidAccountId: "acc-card", startDate: null },
         });
 
+        // First sync: Plaid has only recent history ready (INITIAL_UPDATE_COMPLETE).
         ctx.plaid.syncPages[""] = {
             added: [
                 tx("sd-chk-new", "acc-chk", "2025-06-15", 1), tx("sd-chk-old", "acc-chk", "2025-04-01", 2),
                 tx("sd-card-old", "acc-card", "2025-04-01", 3),
             ],
             next_cursor: "sd-1",
+            transactions_update_status: "INITIAL_UPDATE_COMPLETE",
         };
         let run = (await ctx.call("POST", "/api/import", {})).body;
         const by = (r) => Object.fromEntries(r.accounts.map((a) => [a.name, [a.added, a.skipped]]));
         assert.deepEqual(by(run), { Checking: [1, 1], Card: [1, 0] }, "each account uses its own start date; none means all history");
 
-        // Later imports aren't limited (e.g. a late-posting transaction dated before the start date).
-        ctx.plaid.syncPages["sd-1"] = { added: [tx("sd-chk-late", "acc-chk", "2025-04-02", 4)], next_cursor: "sd-2" };
+        // Hours later Plaid delivers the older history, plus a new transaction. Old history must still be skipped.
+        ctx.plaid.syncPages["sd-1"] = {
+            added: [tx("sd-chk-hist", "acc-chk", "2025-03-02", 4), tx("sd-chk-newer", "acc-chk", "2025-06-20", 5)],
+            next_cursor: "sd-2",
+        };
         run = (await ctx.call("POST", "/api/import", {})).body;
-        assert.deepEqual([...by(run).Checking].sort((a, b) => a - b), [0, 1]);
+        assert.deepEqual(by(run).Checking, [1, 1]);
 
         const ids = (await actual.getTransactions(checking, "2000-01-01", "2100-01-01")).map((t) => t.imported_id);
-        assert.ok(ids.includes("sd-chk-new") && ids.includes("sd-chk-late") && !ids.includes("sd-chk-old"));
-        assert.equal((await ctx.call("GET", "/api/banks")).body.banks[0].imported, true, "the UI can show the start date was used");
+        assert.ok(ids.includes("sd-chk-new") && ids.includes("sd-chk-newer"));
+        assert.ok(!ids.includes("sd-chk-old") && !ids.includes("sd-chk-hist"), "nothing before the start date, on any import");
     });
 
     for (const [name, startDate] of [["not a date", "06/01/2025"], ["an impossible date", "2025-02-30"], ["a number", 20250601]]) {
@@ -952,5 +957,81 @@ describe("re-import history", () => {
         const running = ctx.service.importNow(ctx.db.read().users[0].id, {});
         assert.equal((await ctx.call("POST", `/api/banks/${itemId}/reimport`, {})).status, 409);
         await running;
+    });
+});
+
+describe("review fixes (2)", () => {
+    test("an import that was running can't undo Re-import history", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const { itemId } = await linkBank(ctx);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+        const userId = ctx.db.read().users[0].id;
+        await ctx.db.update((d) => { d.data[userId].envs.production.items[itemId].cursor = "rf-old"; });
+        ctx.plaid.syncPages["rf-old"] = { added: [tx("rf-1", "acc-chk", "2025-06-01", 1)], next_cursor: "rf-new" };
+
+        // The import is in flight when the bank's sync position is reset.
+        const running = ctx.service.importNow(userId, {});
+        await ctx.db.update((d) => { d.data[userId].envs.production.items[itemId].cursor = null; });
+        await running;
+        assert.equal(ctx.db.read().data[userId].envs.production.items[itemId].cursor, null, "the reset wins");
+    });
+
+    test("changing the budget or server is refused while an import runs", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        await linkBank(ctx);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+        const running = ctx.service.importNow(ctx.db.read().users[0].id, {});
+        assert.equal((await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" })).status, 409);
+        assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006" })).status, 409);
+        await running;
+        assert.equal((await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" })).status, 200, "fine afterwards");
+    });
+
+    test("imports skip mappings to closed or deleted Actual accounts, and the accounts list includes closed ones", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        await linkBank(ctx);
+        // Actual deletes an empty account on close, so give it a (zero-sum) transaction first to keep it closed.
+        const closedAcct = await actual.createAccount({ name: "Old Checking", offbudget: false }, 0);
+        await actual.importTransactions(closedAcct, [
+            { date: "2025-01-01", amount: 500, imported_id: "cl-seed-1" },
+            { date: "2025-01-02", amount: -500, imported_id: "cl-seed-2" },
+        ]);
+        await actual.closeAccount(closedAcct);
+        await ctx.call("PUT", "/api/mappings", { [closedAcct]: "acc-chk", "deleted-acct-id": "acc-card" });
+        ctx.plaid.syncPages[""] = { added: [tx("cl-1", "acc-chk", "2025-06-01", 1), tx("cl-2", "acc-card", "2025-06-01", 2)], next_cursor: "cl" };
+
+        const run = (await ctx.call("POST", "/api/import", {})).body;
+        assert.deepEqual(run.accounts, []);
+        assert.equal(run.notes.length, 2);
+        assert.match(run.notes.join(" "), /closed account "Old Checking"/);
+        assert.match(run.notes.join(" "), /deleted Actual account/);
+        assert.ok(!(await actual.getTransactions(closedAcct, "2000-01-01", "2100-01-01")).some((t) => t.imported_id === "cl-1"));
+
+        const listed = (await ctx.call("GET", "/api/actual/accounts")).body.find((a) => a.id === closedAcct);
+        assert.equal(listed.closed, true, "so the mapping page can show and remove it");
+    });
+
+    for (const id of ["__proto__", "constructor", "toString"]) {
+        test(`a bank id of "${id}" is treated as unknown`, async () => {
+            const ctx = await makeApp();
+            await configure(ctx);
+            for (const [method, url] of [["POST", `/api/banks/${id}/reimport`], ["POST", `/api/banks/${id}/refresh`], ["DELETE", `/api/banks/${id}`]]) {
+                const r = await ctx.call(method, url, method === "DELETE" ? { confirmNoRefund: true } : {});
+                assert.equal(r.status, 404, `${method} ${url}`);
+            }
+            assert.equal((await ctx.call("POST", "/api/plaid/link-token", { mode: "update", itemId: id })).status, 404);
+            assert.equal({}.cursor, undefined, "Object.prototype untouched");
+        });
+    }
+
+    test("mappings with odd Actual account ids are rejected", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        await linkBank(ctx);
+        const r = await ctx.call("PUT", "/api/mappings", JSON.parse('{"__proto__": "acc-chk"}'));
+        assert.equal(r.status, 400);
     });
 });

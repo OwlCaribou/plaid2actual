@@ -16,8 +16,10 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
    - **New transactions** are imported, de-duplicated by Plaid's transaction ID, and run through your Actual rules.
    - **Pending transactions** are imported as uncleared. When one posts, the existing Actual transaction is updated in place (new amount and date, marked cleared), so the category and notes you set are kept.
    - **Modified** transactions are updated, and **removed** ones (e.g. a pending charge that dropped off) are deleted.
-   - Each mapped account has a **start date**: its first import skips anything earlier, so history you already have in Actual isn't imported twice. It's suggested for you as the day after the account's newest transaction in Actual (accounts with no transactions get all the history Plaid has, up to 2 years).
+   - Each mapped account has a **start date**: imports skip new transactions dated before it, so history you already have in Actual isn't imported twice. It's suggested for you as the day after the account's newest transaction in Actual; leave it empty to get all the history Plaid has (up to 2 years).
    - Sync progress is only saved after Actual has synced, so a failed run is simply retried next time.
+   - Transactions you've **reconciled** (locked) in Actual are never changed or deleted by an import.
+   - Mappings to an Actual account that you closed or deleted are skipped; they stay visible on **Account mapping** so you can remove them.
 
 ## Prerequisites
 

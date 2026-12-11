@@ -153,3 +153,39 @@ test("removed transactions are deleted; unknown removals are ignored", async () 
     assert.equal(await byImportedId("t2"), undefined);
     assert.deepEqual((await all()).map((t) => t.imported_id), ["t1", "t3", "t4"]);
 });
+
+for (const name of ["BEAUTYWORLD AMSTERDAM", "/TRTP/odd", "SEPA iDEAL without fields", "SEPA Incasso", "SEPA Overboeking Naam:"]) {
+    test(`an unusual ABN AMRO description (${JSON.stringify(name)}) falls back to the raw text`, () => {
+        const m = mapTransaction("acct", "ABN AMRO", T("abn", "2025-01-01", 1, { name }));
+        assert.ok(m.payee_name, "has a payee");
+        assert.equal(typeof m.notes, "string");
+    });
+}
+
+test("imports never change or delete a transaction the user reconciled", async () => {
+    await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("rec-1", "2025-07-01", 10), T("rec-2", "2025-07-02", 20)] }));
+    for (const id of ["rec-1", "rec-2"]) await actual.updateTransaction((await byImportedId(id)).id, { reconciled: true, cleared: true });
+
+    const result = await applyPlaidChanges(actual, acct, "Bank", changes({
+        modified: [T("rec-1", "2025-07-05", 99)],
+        removed: [{ transaction_id: "rec-2", account_id: "pa1" }],
+    }));
+
+    const rec1 = await byImportedId("rec-1");
+    assert.equal(rec1.amount, -1000, "amount unchanged");
+    assert.equal(rec1.date, "2025-07-01", "date unchanged");
+    assert.ok(await byImportedId("rec-2"), "not deleted");
+    assert.equal(result.skippedReconciled, 2);
+    assert.deepEqual([result.updated, result.removed], [0, 0]);
+});
+
+test("a reconciled pending transaction still follows its posted id, without other changes", async () => {
+    await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("rp-pend", "2025-07-10", 5, { pending: true })] }));
+    const pending = await byImportedId("rp-pend");
+    await actual.updateTransaction(pending.id, { reconciled: true });
+    await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("rp-post", "2025-07-11", 6, { pending_transaction_id: "rp-pend" })] }));
+    const posted = await byImportedId("rp-post");
+    assert.equal(posted.id, pending.id);
+    assert.equal(posted.amount, -500, "amount unchanged");
+    assert.equal(posted.date, "2025-07-10", "date unchanged");
+});
