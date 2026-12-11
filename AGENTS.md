@@ -71,7 +71,7 @@ Keep these in sync with any parameter changes:
 
 - `docker-compose.yml` (documents required and optional env vars)
 - The **Parameters** table in `README.md` (the only other place variables are documented)
-- Startup configuration problems (the config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app; there are no user environment variables besides `DEBUG` (`PLAID2ACTUAL_TEST_PLAID_ENV` is a test-only exception, see Plaid usage).
+- Startup configuration problems (the config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app; the only user environment variables are `DAYS_BACK_TO_SYNC` and `DEBUG` (`PLAID2ACTUAL_TEST_PLAID_ENV` is a test-only exception, see Plaid usage). Invalid values throw `ConfigError` at startup.
 - New files needed at runtime must be added to the `Dockerfile` `COPY` and the `.dockerignore` allowlist.
 
 plaid2actual only supports running in Docker. `PLAID2ACTUAL_CONFIG_DIR` is set to `/config` by the `Dockerfile`, and the app refuses to start without it. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`. Tests set it to a temp dir. Don't add ways to run the app outside the container (env files, configurable ports). Keep environment variables to a minimum; settings belong in the app.

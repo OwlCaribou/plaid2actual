@@ -16,7 +16,7 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
    - **New transactions** are imported, de-duplicated by Plaid's transaction ID, and run through your Actual rules.
    - **Pending transactions** are imported as uncleared. When one posts, the existing Actual transaction is updated in place (new amount and date, marked cleared), so the category and notes you set are kept.
    - **Modified** transactions are updated, and **removed** ones (e.g. a pending charge that dropped off) are deleted.
-   - The first import of a newly linked bank pulls all the history Plaid has (up to 2 years). A manual import can start from a later date instead.
+   - The first import of a newly linked bank pulls up to `DAYS_BACK_TO_SYNC` days of history (2 years by default). A manual import can start from a later date instead.
    - Sync progress is only saved after Actual has synced, so a failed run is simply retried next time.
 
 ## Prerequisites
@@ -44,6 +44,7 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 
 | Environment Variable | Required | Description |
 |----------------------|----------|-------------|
+| `DAYS_BACK_TO_SYNC`  | No       | Days of history to import from a newly linked bank, 1–730. Plaid fixes a bank's history length when it's linked, so this applies to banks linked afterwards, and limits every bank's first import. Default `730`. |
 | `DEBUG`              | No       | Set to `1` for request logs and the Actual API's internal logging. |
 
 Nothing is required; everything is set in the app.

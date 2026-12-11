@@ -125,7 +125,7 @@ const tx = (id, account_id, date, amount, extra = {}) => ({
 
 // --- App helpers --------------------------------------------------------------------------------
 
-async function makeApp({ plaidEnv = "production" } = {}) {
+async function makeApp({ plaidEnv = "production", daysBackToSync } = {}) {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "p2a-server-")), "db.json");
     const db = await openDb(file);
     const plaid = fakePlaid();
@@ -134,7 +134,7 @@ async function makeApp({ plaidEnv = "production" } = {}) {
     // A "process": its own keyring and session key, like one run of the container.
     const boot = async () => {
         const keys = createKeyring();
-        const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock, plaidEnv });
+        const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock, plaidEnv, ...(daysBackToSync ? { daysBackToSync } : {}) });
         const app = buildApp({ db, keys, service, clock });
         await app.ready();
         return { keys, service, app };
@@ -850,5 +850,48 @@ describe("password-protected credentials", () => {
         const r = await ctx.call("POST", "/api/login", { password: "whatever password" });
         assert.equal(r.status, 409);
         assert.match(r.body.error, /older version.*db\.json/);
+    });
+
+});
+
+describe("DAYS_BACK_TO_SYNC", () => {
+    test("is the history requested from Plaid when linking a bank", async () => {
+        const ctx = await makeApp({ daysBackToSync: 90 });
+        await configure(ctx);
+        await ctx.call("POST", "/api/plaid/link-token", { mode: "new" });
+        assert.deepEqual(ctx.plaid.calls.at(-1).req.transactions, { days_requested: 90 });
+    });
+
+    test("limits a bank's first import, but not later ones", async () => {
+        // The test clock is 2025-07-01, so 30 days back is 2025-06-01.
+        const ctx = await makeApp({ daysBackToSync: 30 });
+        await configure(ctx);
+        await linkBank(ctx);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+
+        ctx.plaid.syncPages[""] = {
+            added: [tx("dbs-recent", "acc-chk", "2025-06-15", 1), tx("dbs-old", "acc-chk", "2025-04-01", 2)],
+            next_cursor: "dbs-1",
+        };
+        let run = (await ctx.call("POST", "/api/import", {})).body;
+        assert.deepEqual(run.accounts.map((a) => [a.added, a.skipped]), [[1, 1]], "the old transaction is skipped on the first import");
+
+        // Later imports bring in whatever Plaid reports, even if it's dated earlier (e.g. a late-posting transaction).
+        ctx.plaid.syncPages["dbs-1"] = { added: [tx("dbs-late", "acc-chk", "2025-04-02", 3)], next_cursor: "dbs-2" };
+        run = (await ctx.call("POST", "/api/import", {})).body;
+        assert.deepEqual(run.accounts.map((a) => [a.added, a.skipped]), [[1, 0]]);
+
+        const ids = (await actual.getTransactions(checking, "2000-01-01", "2100-01-01")).map((t) => t.imported_id);
+        assert.ok(ids.includes("dbs-recent") && ids.includes("dbs-late") && !ids.includes("dbs-old"));
+    });
+
+    test("an explicit, later 'skip before' date still wins on the first import", async () => {
+        const ctx = await makeApp({ daysBackToSync: 60 });
+        await configure(ctx);
+        await linkBank(ctx);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+        ctx.plaid.syncPages[""] = { added: [tx("dbs2-a", "acc-chk", "2025-05-20", 1), tx("dbs2-b", "acc-chk", "2025-06-20", 2)], next_cursor: "x" };
+        const run = (await ctx.call("POST", "/api/import", { since: "2025-06-01" })).body;
+        assert.deepEqual(run.accounts.map((a) => [a.added, a.skipped]), [[1, 1]]);
     });
 });

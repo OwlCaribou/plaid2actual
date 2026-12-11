@@ -14,8 +14,6 @@ export class UserError extends Error {
 
 /** Plaid environments the service can use. Users always get Production; Sandbox is for tests only. */
 const PLAID_ENVS = ["sandbox", "production"];
-/** Days of history to request when a bank is first linked: Plaid's maximum. Imports can use `since` to trim it. */
-const DAYS_REQUESTED = 730;
 const MAX_RUNS = 20;
 export const MIN_SYNC_INTERVAL = 15;
 export const DEFAULT_SYNC_INTERVAL = 360;
@@ -73,9 +71,10 @@ const isHttpUrl = (s) => {
  *   plaidFactory?: typeof createPlaidClient,
  *   clock?: () => Date,
  *   plaidEnv?: "production" | "sandbox",
+ *   daysBackToSync?: number,
  * }} deps
  */
-export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = "production" }) {
+export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = "production", daysBackToSync = 730 }) {
     // Always Production for users. Only tests pass "sandbox" (there is deliberately no setting or env var for it).
     if (!PLAID_ENVS.includes(plaidEnv)) throw new Error(`Unknown Plaid environment: ${plaidEnv}`);
     const running = new Set();
@@ -285,7 +284,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             request.access_token = cipher.decrypt(item.token);
         } else if (mode === "new") {
             request.products = ["transactions"];
-            request.transactions = { days_requested: DAYS_REQUESTED };
+            request.transactions = { days_requested: daysBackToSync };
         } else {
             throw new UserError('Mode must be "new" or "update".');
         }
@@ -559,6 +558,14 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             }
         }
 
+        // A bank's first import (no cursor yet) only takes the last DAYS_BACK_TO_SYNC days, even if Plaid has more
+        // (its history length is fixed when the bank is linked). An explicit, later `since` still wins.
+        const cutoff = new Date(clock().getTime() - daysBackToSync * 86_400_000).toISOString().slice(0, 10);
+        const sinceFor = (itemId) => {
+            if (state.items[itemId].cursor) return since;
+            return since && since > cutoff ? since : cutoff;
+        };
+
         const okItems = new Set();
         const toApply = groups.filter(([itemId]) => itemResults.get(itemId)?.updates);
         if (toApply.length) {
@@ -571,7 +578,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                         for (const { actualId, plaidAccountId } of maps) {
                             const name = names[actualId] ?? actualId;
                             try {
-                                const result = await applyPlaidChanges(api, actualId, state.items[itemId].bank, changesForAccount(updates, plaidAccountId), { since });
+                                const result = await applyPlaidChanges(api, actualId, state.items[itemId].bank, changesForAccount(updates, plaidAccountId), { since: sinceFor(itemId) });
                                 run.accounts.push({ actualAccountId: actualId, name, added: result.added, updated: result.updated, removed: result.removed, skipped: result.skippedBeforeSince });
                                 for (const err of result.errors) run.errors.push(`${name}: ${err.message}`);
                                 // Don't advance past transactions Actual rejected; re-importing is safe (deduped by id).
