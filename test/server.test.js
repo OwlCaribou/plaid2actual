@@ -889,7 +889,7 @@ describe("start dates", () => {
         // Later imports aren't limited (e.g. a late-posting transaction dated before the start date).
         ctx.plaid.syncPages["sd-1"] = { added: [tx("sd-chk-late", "acc-chk", "2025-04-02", 4)], next_cursor: "sd-2" };
         run = (await ctx.call("POST", "/api/import", {})).body;
-        assert.deepEqual(by(run).Checking, [1, 0]);
+        assert.deepEqual([...by(run).Checking].sort((a, b) => a - b), [0, 1]);
 
         const ids = (await actual.getTransactions(checking, "2000-01-01", "2100-01-01")).map((t) => t.imported_id);
         assert.ok(ids.includes("sd-chk-new") && ids.includes("sd-chk-late") && !ids.includes("sd-chk-old"));

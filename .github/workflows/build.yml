@@ -54,5 +54,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: owlcaribou/plaid2actual:dev
+          # The commit this image was built from; promote-latest.yml tags the release on it.
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -19,7 +19,7 @@ export async function render(ctx) {
         api("GET", "/api/actual/accounts"),
         api("GET", "/api/mappings"),
     ]);
-    const plaidAccounts = banks.banks.flatMap((b) => b.accounts.map((a) => ({ ...a, bank: b.bank, bankImported: b.imported })));
+    const plaidAccounts = banks.banks.flatMap((b) => b.accounts.map((a) => ({ ...a, bank: b.bank })));
     const plaidById = new Map(plaidAccounts.map((a) => [a.id, a]));
 
     if (!plaidAccounts.length) {
@@ -27,7 +27,14 @@ export async function render(ctx) {
             pageHeader("Account mapping", "Choose which Actual account each bank account imports into."),
             emptyState("No bank accounts yet", "Link a bank first; its accounts will show up here.", h("a", { class: "btn btn--primary", href: "#banks" }, "Go to Banks")));
     }
-    if (!actualAccounts.length) {
+    // Open accounts, plus closed or deleted ones that are still mapped, so those mappings can be seen and removed.
+    const knownIds = new Set(actualAccounts.map((a) => a.id));
+    const listed = [
+        ...actualAccounts.filter((a) => !a.closed || mappings[a.id]),
+        ...Object.keys(mappings).filter((id) => !knownIds.has(id)).map((id) => ({ id, name: "Deleted Actual account", missing: true })),
+    ];
+
+    if (!actualAccounts.some((a) => !a.closed)) {
         return h("div", { style: "display:grid;gap:var(--s6)" },
             pageHeader("Account mapping", "Choose which Actual account each bank account imports into."),
             emptyState("No open accounts in this Actual budget", "Create the accounts in Actual (on or off budget), then come back."));
@@ -36,7 +43,7 @@ export async function render(ctx) {
     const error = errorSlot();
     const rows = new Map(); // actual account id → { select, dateInput }
 
-    const tableRows = actualAccounts.map((acct) => {
+    const tableRows = listed.map((acct) => {
         const saved = mappings[acct.id] ?? null;
         const select = h("select", { "aria-label": `Bank account for ${acct.name}` },
             h("option", { value: "" }, "Not imported"),
@@ -50,21 +57,19 @@ export async function render(ctx) {
             ? `Newest in Actual: ${date(`${acct.lastTransactionDate}T12:00:00`)}`
             : "No transactions in Actual yet";
 
-        /** Show the start date that applies to the bank account currently selected. */
+        /** Show the start date for the bank account currently selected. */
         function renderStart() {
             const chosen = plaidById.get(select.value);
             if (!chosen) {
                 mount(startCell, h("span", { class: "muted" }, "—"));
                 return;
             }
-            if (chosen.bankImported) {
-                // Start dates only apply to a bank's first import, which already happened.
-                const same = saved?.plaidAccountId === chosen.id;
-                mount(startCell, h("span", { class: "muted" }, same
-                    ? (saved.startDate ? `Started from ${date(`${saved.startDate}T12:00:00`)}` : "Started with full history")
-                    : "Only new transactions: this bank has already imported"));
+            if (acct.missing || acct.closed) {
+                // Imports skip closed or deleted accounts; the only useful action here is removing the mapping.
+                mount(startCell, h("span", { class: "muted" }, "Not imported while the account is " + (acct.missing ? "deleted" : "closed") + ". Choose Not imported to remove this mapping."));
                 return;
             }
+            // Keep the saved date for the same bank account; a new choice starts from the suggestion.
             const keep = saved?.plaidAccountId === chosen.id;
             dateInput.value = keep ? (saved.startDate ?? "") : (acct.suggestedStartDate ?? "");
             mount(startCell, dateInput, h("div", { class: "field__hint" }, latest, ". Empty imports all history."));
@@ -76,7 +81,10 @@ export async function render(ctx) {
         renderStart();
 
         return h("tr", {},
-            h("td", {}, h("span", { class: "account__name" }, acct.name), acct.offbudget && h("span", { class: "muted" }, " · off budget")),
+            h("td", {},
+                h("span", { class: "account__name" }, acct.name),
+                acct.offbudget && h("span", { class: "muted" }, " · off budget"),
+                acct.closed && h("span", { class: "muted" }, " · closed")),
             h("td", {}, select),
             startCell);
     });
@@ -107,16 +115,13 @@ export async function render(ctx) {
     form.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!markDuplicates()) return;
-        const shown = Object.fromEntries([...rows].map(([id, { select, dateInput }]) => {
+        // Every mapped account is listed (closed and deleted ones included), so this is the complete set.
+        const body = Object.fromEntries([...rows].map(([id, { select, dateInput }]) => {
             if (!select.value) return [id, null];
-            const chosen = plaidById.get(select.value);
             const saved = mappings[id];
-            // A bank that already imported ignores start dates; keep whatever was saved.
-            const startDate = chosen?.bankImported ? (saved?.plaidAccountId === select.value ? saved.startDate : null) : (dateInput.value || null);
+            const startDate = dateInput.isConnected ? (dateInput.value || null) : (saved?.startDate ?? null);
             return [id, { plaidAccountId: select.value, startDate }];
         }));
-        // Keep mappings for Actual accounts that aren't listed (e.g. closed ones); saving replaces all mappings.
-        const body = { ...mappings, ...shown };
         await busy(save, "Saving…", async () => {
             try {
                 await api("PUT", "/api/mappings", body);
@@ -134,7 +139,7 @@ export async function render(ctx) {
     return h("div", { style: "display:grid;gap:var(--s6)" },
         pageHeader("Account mapping", "Choose which Actual account each bank account imports into, and from which date. Bank accounts that aren't chosen are not imported."),
         h("p", { class: "muted", style: "max-width:70ch" },
-            "The start date is suggested as the day after the account's newest transaction in Actual, so history you already have isn't imported twice. It only applies to the bank's first import."),
+            "Only transactions dated on or after the start date are imported, so history you already have isn't imported twice. It's suggested as the day after the account's newest transaction in Actual."),
         unmapped > 0 && h("p", { class: "muted" }, `${unmapped} bank account${unmapped === 1 ? " isn't" : "s aren't"} imported yet.`),
         form);
 }

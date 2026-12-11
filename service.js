@@ -33,6 +33,9 @@ export function withDefaults(user = {}) {
     return user;
 }
 
+/** `obj[key]` only if it's the object's own entry, so ids like "__proto__" can't reach Object.prototype. */
+const own = (obj, key) => (typeof key === "string" && Object.hasOwn(obj, key) ? obj[key] : undefined);
+
 /** A user's linked banks, accounts and mappings for one Plaid environment (mutates and returns it). */
 function envState(user, env) {
     user.envs[env] = { items: {}, accounts: {}, mappings: {}, itemsCreated: [], ...user.envs[env] };
@@ -187,6 +190,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             if (!password && !user.actual.password) throw new UserError("Server password is required.");
             const encryptionPassword = String(input.encryptionPassword ?? "");
             const serverChanged = serverUrl !== user.actual.serverUrl;
+            if (serverChanged && running.has(userId)) throw new UserError("An import is running. Change the server when it's finished.", 409);
             if (serverChanged && user.actual.budgetId) resetForNewBudget(user);
             user.actual = {
                 serverUrl,
@@ -214,6 +218,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     }
 
     async function selectBudget(userId, budgetId) {
+        if (running.has(userId)) throw new UserError("An import is running. Change the budget when it's finished.", 409);
         const budgets = await listBudgets(userId);
         const budget = budgets.find((b) => b.value === budgetId);
         if (!budget) throw new UserError("That budget isn't on your Actual server.");
@@ -285,7 +290,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             ...(user.plaid.redirectUri ? { redirect_uri: user.plaid.redirectUri } : {}),
         };
         if (mode === "update") {
-            const item = state.items[itemId];
+            const item = own(state.items, itemId);
             if (!item) throw new UserError("That bank isn't linked.", 404);
             request.access_token = cipher.decrypt(item.token);
         } else if (mode === "new") {
@@ -311,7 +316,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const user = readUser(userId);
         const plaid = plaidFor(user, cipher);
         const env = plaidEnv;
-        const stored = envState(user, env).items[itemId];
+        const stored = own(envState(user, env).items, itemId);
         if (!stored) throw new UserError("That bank isn't linked.", 404);
 
         let accounts;
@@ -333,7 +338,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
 
         await updateUser(userId, (u) => {
             const s = envState(u, env);
-            const it = s.items[itemId];
+            const it = own(s.items, itemId);
             if (!it) return;
             it.bank = bank;
             it.institutionId = item.institution_id ?? it.institutionId;
@@ -421,7 +426,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     async function resetItemSync(userId, itemId) {
         if (running.has(userId)) throw new UserError("An import is running. Try again when it's finished.", 409);
         await updateUser(userId, (user) => {
-            const item = envState(user, plaidEnv).items[itemId];
+            const item = own(envState(user, plaidEnv).items, itemId);
             if (!item) throw new UserError("That bank isn't linked.", 404);
             item.cursor = null;
         });
@@ -443,7 +448,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         }
         const user = readUser(userId);
         const env = plaidEnv;
-        const item = envState(user, env).items[itemId];
+        const item = own(envState(user, env).items, itemId);
         if (!item) throw new UserError("That bank isn't linked.", 404);
 
         let warning = null;
@@ -476,7 +481,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const user = readUser(userId);
         try {
             return await actual.withBudget(userId, actualCreds(user, cipher), async (api) => {
-                const accounts = (await api.getAccounts()).filter((a) => !a.closed);
+                // Closed accounts are included (marked), so mappings to them can be seen and removed.
+                const accounts = await api.getAccounts();
                 const result = [];
                 for (const a of accounts) {
                     // The account's newest transaction: importing should start the day after it, to avoid duplicates.
@@ -488,6 +494,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                         id: a.id,
                         name: a.name,
                         offbudget: Boolean(a.offbudget),
+                        closed: Boolean(a.closed),
                         lastTransactionDate,
                         suggestedStartDate: lastTransactionDate ? dayAfter(lastTransactionDate) : null,
                     });
@@ -522,9 +529,10 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             const used = new Set();
             for (const [actualId, value] of Object.entries(mappings)) {
                 if (!value) continue;
+                if (!/^[\w-]{1,100}$/.test(actualId) || actualId === "__proto__") throw new UserError("Unknown Actual account in mappings.");
                 const { plaidAccountId, startDate = null } = typeof value === "string" ? { plaidAccountId: value } : value;
                 if (!plaidAccountId) continue;
-                if (!state.accounts[plaidAccountId]) throw new UserError("Unknown Plaid account in mappings.");
+                if (!own(state.accounts, plaidAccountId)) throw new UserError("Unknown Plaid account in mappings.");
                 if (used.has(plaidAccountId)) throw new UserError("Each bank account can only be mapped to one Actual account.");
                 if (startDate !== null && startDate !== "" && !isDate(startDate)) throw new UserError("Start dates must be real dates (yyyy-MM-dd).");
                 used.add(plaidAccountId);
@@ -600,24 +608,33 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             }
         }
 
-        // On a bank's first import (no cursor yet), each account only takes transactions from its start date on, so
-        // history already in Actual isn't imported again. Later imports aren't limited (late-posting transactions).
-        const sinceFor = (itemId, actualId) => (state.items[itemId].cursor ? undefined : state.mappings[actualId]?.startDate || undefined);
+        // Each account only takes new transactions dated on or after its start date, on every import: Plaid can
+        // deliver a new bank's older history over several syncs, and history already in Actual must not come back.
+        const sinceFor = (actualId) => state.mappings[actualId]?.startDate || undefined;
+        // The sync position each bank started from. If it changed meanwhile (Re-import history, a budget switch),
+        // this run's position is stale and must not overwrite the reset.
+        const startCursor = Object.fromEntries(groups.map(([itemId]) => [itemId, state.items[itemId].cursor ?? null]));
 
         const okItems = new Set();
         const toApply = groups.filter(([itemId]) => itemResults.get(itemId)?.updates);
         if (toApply.length) {
             try {
                 await actual.withBudget(userId, creds, async (api) => {
-                    const names = Object.fromEntries((await api.getAccounts()).map((a) => [a.id, a.name]));
+                    const actualAccounts = new Map((await api.getAccounts()).map((a) => [a.id, a]));
                     for (const [itemId, maps] of toApply) {
                         const { updates } = itemResults.get(itemId);
                         let itemOk = true;
                         for (const { actualId, plaidAccountId } of maps) {
-                            const name = names[actualId] ?? actualId;
+                            const target = actualAccounts.get(actualId);
+                            // Never import into an Actual account that was deleted or closed; the mapping page shows these.
+                            if (!target || target.closed) {
+                                run.notes.push(`Skipped a mapping to ${target ? `the closed account "${target.name}"` : "a deleted Actual account"}. Remove or change it on Account mapping.`);
+                                continue;
+                            }
+                            const name = target.name;
                             try {
-                                const result = await applyPlaidChanges(api, actualId, state.items[itemId].bank, changesForAccount(updates, plaidAccountId), { since: sinceFor(itemId, actualId) });
-                                run.accounts.push({ actualAccountId: actualId, name, added: result.added, updated: result.updated, removed: result.removed, skipped: result.skippedBeforeSince });
+                                const result = await applyPlaidChanges(api, actualId, state.items[itemId].bank, changesForAccount(updates, plaidAccountId), { since: sinceFor(actualId) });
+                                run.accounts.push({ actualAccountId: actualId, name, added: result.added, updated: result.updated, removed: result.removed, skipped: result.skippedBeforeSince, skippedReconciled: result.skippedReconciled });
                                 for (const err of result.errors) run.errors.push(`${name}: ${err.message}`);
                                 // Don't advance past transactions Actual rejected; re-importing is safe (deduped by id).
                                 if (result.errors.length) itemOk = false;
@@ -639,8 +656,9 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         await updateUser(userId, (u) => {
             const s = envState(u, env);
             for (const [itemId, result] of itemResults) {
-                const item = s.items[itemId];
+                const item = own(s.items, itemId);
                 if (!item) continue; // unlinked meanwhile
+                if ((item.cursor ?? null) !== startCursor[itemId]) continue; // reset meanwhile: keep the reset
                 if (result.error) item.lastError = result.error;
                 else if (okItems.has(itemId)) {
                     item.cursor = result.updates.nextCursor;

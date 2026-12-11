@@ -59,11 +59,11 @@ jobs:
 
       - name: Run integration tests
         env:
-          PLAID_SANDBOX_CLIENT_ID: ${{ secrets.PLAID_CLIENT_ID }}
+          PLAID_CLIENT_ID: ${{ secrets.PLAID_CLIENT_ID }}
           PLAID_SANDBOX_SECRET: ${{ secrets.PLAID_CLIENT_SECRET }}
           ACTUAL_TEST_SERVER_URL: http://127.0.0.1:5006
         run: |
-          if [ -z "$PLAID_SANDBOX_CLIENT_ID" ] || [ -z "$PLAID_SANDBOX_SECRET" ]; then
+          if [ -z "$PLAID_CLIENT_ID" ] || [ -z "$PLAID_SANDBOX_SECRET" ]; then
             echo "::error::PLAID_CLIENT_ID and PLAID_CLIENT_SECRET must be set as secrets of the sandbox environment."
             exit 1
           fi

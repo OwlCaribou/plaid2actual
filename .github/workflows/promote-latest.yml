@@ -15,7 +15,15 @@ on:
 jobs:
   promote:
     runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.revision.outputs.sha }}
     steps:
+      - name: Refuse anything but main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases run only from main (started from $GITHUB_REF)."
+          exit 1
+
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -25,6 +33,17 @@ jobs:
       # docker pull/tag/push collapses a multi-arch manifest list to the
       # runner's architecture (amd64), dropping the arm64 image. imagetools
       # copies the manifest list registry-side, keeping all platforms.
+      # The release is tagged on the commit the dev image was built from, not on main's current head.
+      - name: Find the dev image's commit
+        id: revision
+        run: |
+          sha=$(docker buildx imagetools inspect owlcaribou/plaid2actual:dev --format '{{ index (index .Image "linux/amd64").Config.Labels "org.opencontainers.image.revision" }}')
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The dev image has no commit label. Rebuild it with the Docker Build and Push workflow first."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Promote dev to latest
         run: docker buildx imagetools create --tag owlcaribou/plaid2actual:latest owlcaribou/plaid2actual:dev
 
@@ -63,7 +82,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           LAST: ${{ steps.version.outputs.last }}
+          REVISION: ${{ needs.promote.outputs.revision }}
         run: |
-          bash .github/scripts/release-notes.sh "$LAST" "$TAG" "$GITHUB_SHA" > notes.md
+          bash .github/scripts/release-notes.sh "$LAST" "$TAG" "$REVISION" > notes.md
           cat notes.md
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md --latest
+          gh release create "$TAG" --target "$REVISION" --title "$TAG" --notes-file notes.md --latest

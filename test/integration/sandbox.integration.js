@@ -1,7 +1,7 @@
 /**
  * End-to-end tests against real services: Plaid's Sandbox and a real Actual server.
  * Run by .github/workflows/integration.yml; skipped unless these are set:
- *   PLAID_SANDBOX_CLIENT_ID, PLAID_SANDBOX_SECRET  Plaid Sandbox keys (from the PLAID_CLIENT_ID and PLAID_CLIENT_SECRET
+ *   PLAID_CLIENT_ID, PLAID_SANDBOX_SECRET  Plaid Sandbox keys (from the PLAID_CLIENT_ID and PLAID_CLIENT_SECRET
  *                                                   secrets of the "sandbox" GitHub environment)
  *   ACTUAL_TEST_SERVER_URL, ACTUAL_TEST_PASSWORD    a throwaway Actual server started by the workflow
  *
@@ -21,7 +21,7 @@ import { buildApp } from "../../server.js";
 import { createPlaidClient, describeError } from "../../plaid.js";
 
 const env = process.env;
-const configured = ["PLAID_SANDBOX_CLIENT_ID", "PLAID_SANDBOX_SECRET", "ACTUAL_TEST_SERVER_URL", "ACTUAL_TEST_PASSWORD"].every((k) => env[k]);
+const configured = ["PLAID_CLIENT_ID", "PLAID_SANDBOX_SECRET", "ACTUAL_TEST_SERVER_URL", "ACTUAL_TEST_PASSWORD"].every((k) => env[k]);
 const skip = configured ? false : "integration settings not provided";
 
 const PASSWORD = "integration test password";
@@ -109,7 +109,7 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
             dir,
             db: await openDb(path.join(dir, "db.json")),
             runner: createActualRunner({ dataRoot: path.join(dir, "actual-data") }),
-            plaid: createPlaidClient({ env: "sandbox", clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET }),
+            plaid: createPlaidClient({ env: "sandbox", clientId: env.PLAID_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET }),
             accessTokens: [],
         };
         await bootstrapActualServer();
@@ -148,18 +148,18 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
     });
 
     test("Plaid settings are checked against the real Sandbox", async () => {
-        ok(await call("PUT", "/api/settings/plaid", { clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET, countryCodes: "US" }), "plaid settings");
+        ok(await call("PUT", "/api/settings/plaid", { clientId: env.PLAID_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET, countryCodes: "US" }), "plaid settings");
         const link = ok(await call("POST", "/api/plaid/link-token", { mode: "new", languages: ["en-US"] }), "link token");
         assert.match(link.linkToken, /^link-sandbox-/);
     });
 
     test("a wrong Plaid secret gives a readable error with the environment hint", async () => {
-        ok(await call("PUT", "/api/settings/plaid", { clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: "definitely-not-the-secret" }), "save wrong secret");
+        ok(await call("PUT", "/api/settings/plaid", { clientId: env.PLAID_CLIENT_ID, secret: "definitely-not-the-secret" }), "save wrong secret");
         const r = await call("POST", "/api/plaid/link-token", { mode: "new" });
         assert.equal(r.status, 502);
         assert.match(r.body.error, /INVALID_API_KEYS|INVALID_FIELD/);
         assert.ok(!JSON.stringify(r.body).includes(env.PLAID_SANDBOX_SECRET));
-        ok(await call("PUT", "/api/settings/plaid", { clientId: env.PLAID_SANDBOX_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET }), "restore secret");
+        ok(await call("PUT", "/api/settings/plaid", { clientId: env.PLAID_CLIENT_ID, secret: env.PLAID_SANDBOX_SECRET }), "restore secret");
     });
 
     test("Actual settings connect to the real server and pick the budget", async () => {

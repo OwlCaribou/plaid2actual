@@ -116,7 +116,21 @@ export async function getBalance(actualInstance, accountId) {
 // ---------------------------------------------------------------------------
 
 /** ABN AMRO packs payee/description into one SEPA string; pull out the useful parts. */
+/**
+ * ABN AMRO packs payee and description into one SEPA string. Any description that doesn't have the expected
+ * layout falls back to the raw text, so one odd transaction can never stop a bank's imports.
+ */
 function parseAbnAmroDescription(description) {
+    try {
+        const parsed = parseAbnAmroParts(description);
+        if (parsed.payee) return parsed;
+    } catch {
+        // Unexpected layout: use the raw description.
+    }
+    return { payee: description, notes: description };
+}
+
+function parseAbnAmroParts(description) {
     let notes = description;
     let payee = description;
 
@@ -190,7 +204,7 @@ async function findByImportedIds(actualInstance, accountId, importedIds) {
     const { data } = await actualInstance.aqlQuery(
         actualInstance.q("transactions")
             .filter({ account: accountId, imported_id: { $oneof: ids } })
-            .select(["id", "imported_id", "is_parent"])
+            .select(["id", "imported_id", "is_parent", "reconciled"])
     );
     return new Map(data.map((row) => [row.imported_id, row]));
 }
@@ -209,7 +223,7 @@ async function findByImportedIds(actualInstance, accountId, importedIds) {
  */
 export async function applyPlaidChanges(actualInstance, accountId, bankName, changes, opts = {}) {
     const { since, dryRun } = opts;
-    const stats = { added: 0, updated: 0, removed: 0, skippedBeforeSince: 0 };
+    const stats = { added: 0, updated: 0, removed: 0, skippedBeforeSince: 0, skippedReconciled: 0 };
 
     const existing = await findByImportedIds(actualInstance, accountId, [
         ...changes.added.map((t) => t.pending_transaction_id),
@@ -252,6 +266,13 @@ export async function applyPlaidChanges(actualInstance, accountId, bankName, cha
 
     for (const [row, t] of updates) {
         const mapped = mapTransaction(accountId, bankName, t);
+        if (row.reconciled) {
+            // Reconciled (locked) in Actual: never change its amount, date or cleared state. Only follow a
+            // pending → posted id change, so the bank's later updates still find it.
+            if (row.imported_id !== mapped.imported_id) await actualInstance.updateTransaction(row.id, { imported_id: mapped.imported_id });
+            stats.skippedReconciled++;
+            continue;
+        }
         const fields = { imported_id: mapped.imported_id, date: mapped.date, cleared: mapped.cleared };
         // Changing a split parent's amount would unbalance its children; leave those for the user.
         if (!row.is_parent) fields.amount = mapped.amount;
@@ -268,6 +289,11 @@ export async function applyPlaidChanges(actualInstance, accountId, bankName, cha
     }
 
     for (const row of toRemove) {
+        // Never delete a transaction the user reconciled (locked) in Actual.
+        if (row.reconciled) {
+            stats.skippedReconciled++;
+            continue;
+        }
         await actualInstance.deleteTransaction(row.id);
         stats.removed++;
     }
