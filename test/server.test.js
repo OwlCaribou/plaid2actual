@@ -73,6 +73,8 @@ function fakePlaid() {
         removeFails: false,
         linkError: null,
         accountsError: null,
+        /** If set, accounts.get waits for this promise (to simulate a stalled request). */
+        accountsGate: null,
         nextItem: 1,
     };
     const client = {
@@ -98,6 +100,7 @@ function fakePlaid() {
         accounts: {
             get: async (req) => {
                 p.calls.push({ op: "accounts", req });
+                if (p.accountsGate) await p.accountsGate;
                 if (p.accountsError) throw p.accountsError;
                 return { item: { institution_id: "ins_1", institution_name: "Test Bank" }, accounts: p.accounts };
             },
@@ -1213,6 +1216,38 @@ describe("never linking the same bank login twice", () => {
         await ctx.call("POST", `/api/banks/${first.body.itemId}/refresh`, {});
         r = await exchange(ctx, { accounts: [{ name: "Savings", mask: "9999" }] });
         assert.equal(r.body.linked, true, "a different login, now that it can be checked");
+    });
+
+    test("a linked bank that shares no accounts: another login there is refused, pointing to Relink", async () => {
+        const ctx = await linked();
+        const { itemId } = (await ctx.call("GET", "/api/banks")).body.banks[0];
+        ctx.plaid.accounts = [];
+        await ctx.call("POST", `/api/banks/${itemId}/relinked`, {});
+        const r = await exchange(ctx, { accounts: [{ name: "Savings", mask: "9999" }] });
+        assert.equal(r.body.reason, "no-accounts");
+        assert.match(r.body.message, /use Relink on Test Bank to share its accounts; if not, unlink Test Bank first/);
+        assert.equal(exchanges(ctx), 1);
+    });
+
+    test("a bank whose accounts are still loading doesn't hold up other links, and blocks another login there meanwhile", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        let release;
+        ctx.plaid.accountsGate = new Promise((resolve) => { release = resolve; });
+        const first = exchange(ctx, { accounts: LINK_ACCOUNTS }); // stalls loading its accounts
+        for (let i = 0; i < 1000 && exchanges(ctx) < 1; i++) await new Promise((r) => setImmediate(r));
+
+        // Another bank: its own account loading stalls too, but it gets through the queue and is exchanged.
+        const other = exchange(ctx, { institutionId: "ins_2", accounts: [{ name: "Other", mask: "7777" }] });
+        for (let i = 0; i < 1000 && exchanges(ctx) < 2; i++) await new Promise((r) => setImmediate(r));
+        assert.equal(exchanges(ctx), 2, "a different bank was linked while the first was still loading");
+        const sameBank = await exchange(ctx, { accounts: [{ name: "Savings", mask: "9999" }] });
+        assert.equal(sameBank.body.reason, "accounts-unknown", "same bank refused until its accounts are known");
+        assert.equal(exchanges(ctx), 2);
+
+        release();
+        assert.equal((await first).body.linked, true);
+        assert.equal((await other).body.linked, true);
     });
 
     test("two links of the same bank at once (double click, two tabs) create only one connection", async () => {

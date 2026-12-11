@@ -104,6 +104,6 @@ test("findDuplicateItem refuses anything that may be an already linked login", a
     // Stored accounts that can't be identified make any other login at that bank unverifiable.
     const blind = { items: { a: { institutionId: "ins_1" } }, accounts: { x: { itemId: "a", name: null, mask: null } } };
     assert.deepEqual(findDuplicateItem(blind, "ins_1", [{ name: "Savings", mask: "9999" }]), { itemId: "a", reason: "unverifiable" });
-    // A linked bank with no stored accounts can't be compared with.
-    assert.deepEqual(findDuplicateItem({ items: { a: { institutionId: "ins_1" } }, accounts: {} }, "ins_1", [{ name: "S", mask: "1" }]), { itemId: "a", reason: "accounts-unknown" });
+    // A linked bank that shares no accounts can't be compared with.
+    assert.deepEqual(findDuplicateItem({ items: { a: { institutionId: "ins_1", accountsFetched: true } }, accounts: {} }, "ins_1", [{ name: "S", mask: "1" }]), { itemId: "a", reason: "no-accounts" });
 });

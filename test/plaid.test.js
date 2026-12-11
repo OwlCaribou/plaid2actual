@@ -78,3 +78,9 @@ test("describeError formats Plaid errors and plain errors", () => {
     assert.doesNotMatch(describeError(keys), /secret, matching/);
     assert.equal(plaidErrorCode(new Error("plain")), undefined);
 });
+
+test("the Plaid client times out stalled requests", async () => {
+    const { createPlaidClient } = await import("../plaid.js");
+    const client = createPlaidClient({ env: "sandbox", clientId: "id", secret: "secret" });
+    assert.equal(client._options.timeoutInSeconds, 60);
+});

@@ -372,17 +372,34 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     /** Finish linking a new bank. Refuses accounts that are already linked, so a duplicate doesn't use a connection. */
     /**
      * Link a new bank: exchange Link's public token for an access token. That exchange is what permanently uses a
-     * connection, so a bank login that is (or may be) already linked is refused before it. Exchanges run one at a
-     * time per user, so two at once (a double click, two tabs) can't both pass the check.
+     * connection, so a bank login that is (or may be) already linked is refused before it. The check and the
+     * exchange run one at a time per user, so two at once (a double click, two tabs) can't both pass the check.
+     * Loading the new bank's accounts happens after, outside that queue: until it's done, the bank's accounts are
+     * unknown, so another login at the same bank is refused meanwhile.
      */
-    function exchangePublicToken(userId, input) {
+    async function exchangePublicToken(userId, input) {
         const previous = exchanges.get(userId) ?? Promise.resolve();
-        const next = previous.then(() => exchangeOnce(userId, input));
-        exchanges.set(userId, next.catch(() => {}));
-        return next;
+        const queued = previous.then(() => checkAndExchange(userId, input));
+        exchanges.set(userId, queued.catch(() => {}));
+        const result = await queued;
+        if (!result.itemId) return result; // refused as a duplicate
+
+        const itemId = result.itemId;
+        try {
+            const { bank, accounts } = await refreshItemAccounts(userId, itemId);
+            return { linked: true, itemId, bank, accounts };
+        } catch (e) {
+            const message = e instanceof UserError ? e.message : describeError(e, plaidEnv);
+            await updateUser(userId, (u) => {
+                const it = envState(u, plaidEnv).items[itemId];
+                if (it) it.lastError = { code: plaidErrorCode(e) ?? null, message, at: clock().toISOString() };
+            });
+            return { linked: true, itemId, bank: null, accounts: 0, warning: `The bank was linked, but its accounts couldn't be loaded yet (${message}). Try "Refresh accounts".` };
+        }
     }
 
-    async function exchangeOnce(userId, { publicToken, institutionId, institutionName, accounts: linkAccounts } = {}) {
+    /** The queued part of linking: the duplicate check, then the exchange and saving the new bank. */
+    async function checkAndExchange(userId, { publicToken, institutionId, institutionName, accounts: linkAccounts } = {}) {
         const cipher = keyFor(userId);
         if (!publicToken || typeof publicToken !== "string") throw new UserError("publicToken is required.");
         const isText = (v) => v == null || typeof v === "string";
@@ -405,6 +422,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             const message = {
                 "same-account": `${bank} is already linked, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it.`,
                 "accounts-unknown": `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. Nothing was linked and no connection was used. Use Refresh accounts on ${bank} first; if it's the same login, use Relink instead.`,
+                "no-accounts": `${bank} is already linked but shares no accounts, so this login can't be checked against it. Nothing was linked and no connection was used. If it's the same login, use Relink on ${bank} to share its accounts; if not, unlink ${bank} first.`,
                 unverifiable: `This may be ${bank}, which is already linked: Plaid didn't share enough about the accounts to tell them apart. Nothing was linked and no connection was used. To log in to ${bank} again, use Relink on it.`,
             }[duplicate.reason];
             return { linked: false, duplicate: true, reason: duplicate.reason, bank, message };
@@ -432,18 +450,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                 linkedAt: clock().toISOString(),
             };
         });
-
-        try {
-            const { bank, accounts } = await refreshItemAccounts(userId, item_id);
-            return { linked: true, itemId: item_id, bank, accounts };
-        } catch (e) {
-            const message = e instanceof UserError ? e.message : describeError(e, env);
-            await updateUser(userId, (u) => {
-                const it = envState(u, env).items[item_id];
-                if (it) it.lastError = { code: plaidErrorCode(e) ?? null, message, at: clock().toISOString() };
-            });
-            return { linked: true, itemId: item_id, bank: null, accounts: 0, warning: `The bank was linked, but its accounts couldn't be loaded yet (${message}). Try "Refresh accounts".` };
-        }
+        return { itemId: item_id };
     }
 
     /**

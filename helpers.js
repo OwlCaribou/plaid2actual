@@ -83,7 +83,7 @@ const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerC
  * @param state the user's state for the Plaid environment ({items, accounts})
  * @param {string} institutionId from Link's metadata
  * @param {{name?: string|null, mask?: string|null}[]} incoming the accounts from Link's metadata
- * @returns {null | {itemId: string, reason: "same-account" | "accounts-unknown" | "unverifiable"}}
+ * @returns {null | {itemId: string, reason: "same-account" | "accounts-unknown" | "no-accounts" | "unverifiable"}}
  */
 export function findDuplicateItem(state, institutionId, incoming) {
     const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId);
@@ -95,8 +95,10 @@ export function findDuplicateItem(state, institutionId, incoming) {
     let unverifiable = !linking.length || linking.some((a) => !a.mask && !a.name);
     for (const [itemId, item] of sameBank) {
         const existing = Object.values(state.accounts).filter((a) => a.itemId === itemId).map(key);
-        // Its accounts never loaded: nothing to compare with.
-        if (item.accountsFetched === false || !existing.length) return { itemId, reason: "accounts-unknown" };
+        // Nothing to compare with: its accounts never loaded (Refresh accounts fixes that), or it shares none (only
+        // Relink, to share accounts, or unlinking it does).
+        if (item.accountsFetched === false) return { itemId, reason: "accounts-unknown" };
+        if (!existing.length) return { itemId, reason: "no-accounts" };
         if (linking.some((a) => existing.some((b) => same(a, b)))) return { itemId, reason: "same-account" };
         if (existing.some((b) => !b.mask && !b.name)) unverifiable = true;
     }

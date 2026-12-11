@@ -10,6 +10,9 @@ export function createPlaidClient({ env, clientId, secret }) {
         clientId,
         secret,
         maxRetries: 2,
+        // Without a timeout a stalled request would never settle, and bank links (which run one at a time) would
+        // wait behind it until a restart.
+        timeoutInSeconds: 60,
     });
 }
 
