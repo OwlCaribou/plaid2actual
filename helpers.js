@@ -74,6 +74,9 @@ export const RELINK_ERROR_CODES = new Set(["ITEM_LOGIN_REQUIRED", "PENDING_EXPIR
 
 const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerCase() : null);
 
+// Compares by UTF-16 code unit, so the order is the same everywhere (unlike localeCompare).
+const byCode = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
  * Whether a bank login that Plaid Link just finished is already linked. Checked before its public token is
  * exchanged, because exchanging is what uses a connection (for good). Following Plaid's guidance, logins at the
@@ -89,7 +92,7 @@ const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerC
 export function findDuplicateItem(state, institutionId, incoming) {
     // Sorted by id, so the result never depends on the order logins happen to be stored in. (Which login gets named
     // is arbitrary but stable; nothing relies on it being the oldest.)
-    const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId).sort(([a], [b]) => byCode(a, b));
     if (!sameBank.length) return null;
     const key = (a) => ({ mask: accountKey(a.mask), name: accountKey(a.name) });
     const linking = incoming.map(key);
@@ -111,9 +114,9 @@ export function findDuplicateItem(state, institutionId, incoming) {
         const current = Object.values(state.accounts).filter((a) => a.itemId === itemId);
         const earlier = item.knownAccounts ?? [];
         // Accounts a login shared before still count (Relink can stop sharing one; it's still this login's).
-        // Several accounts may match; name the first by label (then mask), so that doesn't depend on storage order either.
-        const sortKey = (a) => `${label(a) ?? ""}\u0000${a.mask ?? ""}`;
-        const first = (list) => list.filter(matches).sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0))[0];
+        // Several accounts may match; name the first by label, so that doesn't depend on storage order either
+        // (equal labels give the same answer whichever is picked).
+        const first = (list) => list.filter(matches).sort((a, b) => byCode(label(a) ?? "", label(b) ?? ""))[0];
         const now = first(current);
         if (now) return { itemId, reason: "same-account", account: label(now), previously: false };
         const before = first(earlier);
