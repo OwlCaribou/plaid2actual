@@ -100,7 +100,7 @@ const EXCHANGE_TIMEOUT_SECONDS = 300;
  * afterwards uses one more of the plan's connections.
  */
 function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
-    const unlink = `If it's really a different login (for example a joint account under another name), unlink ${bank} first. That doesn't give its connection back, so linking the other login afterwards uses one more of your plan's connections.`;
+    const unlink = `To link a different login instead (for example a joint account under another name), unlink ${bank} first. That doesn't give its connection back, so linking the other login afterwards uses one more of your plan's connections.`;
     // Which login is meant can't be told apart on the page (same bank name), so say to do it for each.
     const unloaded = alsoUnloaded ? ` This account may instead belong to another login at ${bank} whose accounts haven't loaded yet: use Refresh accounts on each ${bank} login on Banks, then try again.` : "";
     const refused = "Nothing was linked and no connection was used.";
@@ -110,7 +110,7 @@ function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
                 ? `${bank} already shared ${account ? `"${account}"` : "an account like this one"} through an earlier link and then stopped sharing it, so this login was refused and no connection was used. To import it, use Relink on ${bank} and share it again. ${unlink}${unloaded}`
                 : `${bank} is already linked${account ? ` (it shares "${account}")` : ""}, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it. ${unlink}`;
         case "accounts-unknown":
-            return `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. ${refused} Use Refresh accounts on each ${bank} login on Banks first (it's free), then link again. If it's the same login, use Relink instead. If it's still refused after refreshing: ${unlink}`;
+            return `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. ${refused} Use Refresh accounts on each ${bank} login on Banks first (it's free), then link again. If it's the same login, use Relink instead. ${unlink}`;
         case "no-accounts":
             return `${bank} is already linked but shares no accounts, so this login can't be checked against it. ${refused} If it's the same login, use Relink on ${bank} to share its accounts. ${unlink}`;
         default: // unverifiable

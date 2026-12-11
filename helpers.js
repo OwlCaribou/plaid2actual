@@ -87,8 +87,9 @@ const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerC
  *   `account` names the matching account, and `previously` says the login no longer shares it (Relink dropped it).
  */
 export function findDuplicateItem(state, institutionId, incoming) {
-    // Sorted by id, so the result never depends on the order logins happen to be stored in.
-    const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    // Sorted by id, so the result never depends on the order logins happen to be stored in. (Which login gets named
+    // is arbitrary but stable; nothing relies on it being the oldest.)
+    const sameBank = Object.entries(state.items).filter(([, item]) => item.institutionId === institutionId).sort(([a], [b]) => a.localeCompare(b));
     if (!sameBank.length) return null;
     const key = (a) => ({ mask: accountKey(a.mask), name: accountKey(a.name) });
     const linking = incoming.map(key);
@@ -110,9 +111,11 @@ export function findDuplicateItem(state, institutionId, incoming) {
         const current = Object.values(state.accounts).filter((a) => a.itemId === itemId);
         const earlier = item.knownAccounts ?? [];
         // Accounts a login shared before still count (Relink can stop sharing one; it's still this login's).
-        const now = current.find(matches);
+        // Several accounts may match; name the first by label, so that doesn't depend on storage order either.
+        const first = (list) => list.filter(matches).sort((a, b) => String(label(a)).localeCompare(String(label(b))))[0];
+        const now = first(current);
         if (now) return { itemId, reason: "same-account", account: label(now), previously: false };
-        const before = earlier.find(matches);
+        const before = first(earlier);
         if (before) previous ??= { itemId, reason: "same-account", account: label(before), previously: true };
         // Nothing to compare with: accounts never loaded (Refresh accounts fixes that), or none shared right now
         // (only Relink, to share accounts, or unlinking does). Accounts shared before don't change that.
