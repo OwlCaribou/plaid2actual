@@ -4,6 +4,17 @@ import { api } from "../lib/api.js";
 import { pageHeader, emptyState, errorSlot, busy, toast } from "../lib/ui.js";
 import { mask, date } from "../lib/format.js";
 
+/**
+ * The start date for a bank account moving from a closed or deleted Actual account (`from`) to an open one: the old
+ * account's newest transaction date, that day included so late transactions from it aren't lost. Nothing is guessed
+ * for a deleted account (its transactions are gone). The open account's own dates are only reported (`newerHere`):
+ * they may be unrelated, and using them could skip the missed transactions.
+ */
+export function movedStartDate(from, target) {
+    const startDate = from.missing ? "" : (from.lastTransactionDate ?? "");
+    return { startDate, newerHere: Boolean(target.lastTransactionDate && target.lastTransactionDate > startDate) };
+}
+
 export async function render(ctx) {
     const status = await api("GET", "/api/status");
     if (!status.plaidConfigured || !status.actualConfigured) {
@@ -72,17 +83,17 @@ export async function render(ctx) {
             }
             // Keep the saved date for the same bank account; a new choice starts from the suggestion.
             const keep = saved?.plaidAccountId === chosen.id;
-            // Moving a bank account away from a closed or deleted account: its history is there (and maybe partly
-            // here already), so the start date is the newest transaction in either. That day is included, so late
-            // transactions from it aren't lost; duplicates from that one day may need deleting.
+            // Moving a bank account away from a closed or deleted account (see movedStartDate).
             const from = keep ? null : listed.find((a) => (a.closed || a.missing) && mappings[a.id]?.plaidAccountId === chosen.id);
             if (from) {
-                dateInput.value = [from.lastTransactionDate, acct.lastTransactionDate].filter(Boolean).sort().at(-1) ?? "";
+                const { startDate, newerHere } = movedStartDate(from, acct);
+                dateInput.value = startDate;
                 const old = from.missing ? "the deleted account" : `"${from.name}"`;
                 mount(startCell, dateInput, h("div", { class: "field__hint" },
                     from.missing
-                        ? "Moving from a deleted account: check that this is the date of its last transaction you still have, or history is imported again. "
-                        : `Moving from ${old}: filled in with the newest transaction date in it or in this account. `,
+                        ? "Moving from a deleted account: enter the date of the last transaction from it that you still have. Empty imports all history. "
+                        : `Moving from ${old}: filled in with the date of its newest transaction. `,
+                    newerHere ? `This account already has transactions up to ${date(`${acct.lastTransactionDate}T12:00:00`)}: if some came from this bank account, a later date avoids duplicating them. ` : "",
                     `After Re-import history, delete any duplicates from that day. A pending transaction left in ${old} can be deleted once its posted version shows up here.`));
                 return;
             }

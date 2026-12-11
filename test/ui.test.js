@@ -84,3 +84,17 @@ test("the import summary always includes notes, such as a skipped mapping", asyn
     assert.equal(runSummary({ accounts: [], notes: [note] }), note);
     assert.equal(runSummary({ accounts: [], notes: [] }), "Nothing imported.");
 });
+
+test("moving a bank account off a closed or deleted account: the start date comes from the old account only", async () => {
+    const { movedStartDate } = await import("../public/views/mapping.js");
+    const cases = [
+        // [old account, open account, expected]
+        [{ lastTransactionDate: "2025-01-10" }, { lastTransactionDate: null }, { startDate: "2025-01-10", newerHere: false }],
+        [{ lastTransactionDate: "2025-01-10" }, { lastTransactionDate: "2025-06-01" }, { startDate: "2025-01-10", newerHere: true }],
+        [{ lastTransactionDate: "2025-01-10" }, { lastTransactionDate: "2024-12-01" }, { startDate: "2025-01-10", newerHere: false }],
+        [{ lastTransactionDate: null }, { lastTransactionDate: null }, { startDate: "", newerHere: false }],
+        [{ missing: true }, { lastTransactionDate: "2025-06-01" }, { startDate: "", newerHere: true }],
+        [{ missing: true }, { lastTransactionDate: null }, { startDate: "", newerHere: false }],
+    ];
+    for (const [from, target, expected] of cases) assert.deepEqual(movedStartDate(from, target), expected, JSON.stringify([from, target]));
+});
