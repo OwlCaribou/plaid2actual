@@ -24,6 +24,9 @@ jobs:
   integration:
     needs: tests
     uses: ./.github/workflows/integration.yml
+    # A called workflow gets no secrets unless they're passed on; without this, the sandbox environment's Plaid
+    # keys arrive empty. It's this repository's own workflow, from the same commit (main only, see above).
+    secrets: inherit
 
   build-and-push:
     needs: [tests, integration]
