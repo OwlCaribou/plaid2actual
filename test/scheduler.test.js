@@ -14,7 +14,7 @@ const readyUser = (sync = {}) => ({
     envs: { production: { items: {}, accounts: {}, mappings: { a1: { plaidAccountId: "p1" } }, itemsCreated: [] } },
 });
 
-function setup(data) {
+function setup(data, { tickMs } = {}) {
     let now = T0;
     const calls = [];
     const running = new Set();
@@ -32,7 +32,7 @@ function setup(data) {
     const db = { read: () => structuredClone({ users: [], data }) };
     const logs = [];
     const log = { log: (m) => logs.push(m), error() {} };
-    const scheduler = createScheduler({ db, service, clock: () => new Date(now), log });
+    const scheduler = createScheduler({ db, service, clock: () => new Date(now), log, ...(tickMs ? { tickMs } : {}) });
     return { scheduler, calls, running, locked, advance: (ms) => (now += ms), logs };
 }
 
@@ -134,4 +134,19 @@ test("an Actual setup that only has the old server password isn't ready, and the
     const user = withDefaults({ ...readyUser(), actual: { serverUrl: "http://a", password: "old-secret", budgetId: "g1" } });
     assert.equal(isReadyToSync(user), false);
     assert.equal("password" in user.actual, false);
+});
+
+test("start() imports right away, ticks again on its own, and stop() ends it", async () => {
+    const { scheduler, calls, advance } = setup({ u: readyUser({ intervalMinutes: 1 }) }, { tickMs: 5 });
+    scheduler.start();
+    scheduler.start(); // starting twice doesn't start a second timer
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(calls.length, 1, "imported once, then not due again");
+    advance(2 * MIN);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(calls.length, 2, "due again after the interval, picked up by the timer");
+    await scheduler.stop();
+    advance(5 * MIN);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(calls.length, 2, "nothing after stop()");
 });

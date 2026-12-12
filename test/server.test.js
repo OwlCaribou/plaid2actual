@@ -103,10 +103,15 @@ function fakePlaid() {
                 p.calls.push({ op: "accounts", req });
                 if (p.accountsGate) await p.accountsGate;
                 if (p.accountsError) throw p.accountsError;
-                return { item: { institution_id: "ins_1", institution_name: "Test Bank" }, accounts: p.accounts };
+                return { item: { institution_id: "ins_1", ...(p.noInstitutionName ? {} : { institution_name: "Test Bank" }) }, accounts: p.accounts };
             },
         },
-        institutions: { getById: async () => ({ institution: { name: "Test Bank" } }) },
+        institutions: {
+            getById: async () => {
+                if (p.institutionError) throw p.institutionError;
+                return { institution: { name: "Looked-up Bank" } };
+            },
+        },
         transactions: {
             sync: async (req) => {
                 p.calls.push({ op: "sync", req });
@@ -1377,3 +1382,106 @@ describe("never linking the same bank login twice", () => {
     });
 });
 
+
+describe("when things go wrong", () => {
+    async function ready() {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const { itemId } = await linkBank(ctx);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+        const cursor = () => ctx.db.read().data[ctx.db.read().users[0].id].envs.production.items[itemId].cursor;
+        return { ctx, itemId, cursor };
+    }
+
+    test("importing one Actual account that isn't mapped is refused", async () => {
+        const { ctx } = await ready();
+        const r = await ctx.call("POST", "/api/import", { actualAccountId: card });
+        assert.equal(r.status, 404);
+        assert.match(r.body.error, /isn't mapped/);
+    });
+
+    test("a bank whose history Plaid hasn't prepared yet is skipped with a note and tried again later", async () => {
+        const { ctx, cursor } = await ready();
+        ctx.plaid.syncPages[""] = { transactions_update_status: "NOT_READY", next_cursor: "c-early" };
+        const r = await ctx.call("POST", "/api/import", {});
+        assert.equal(r.status, 200);
+        assert.match(r.body.notes.join(), /Test Bank: Plaid is still fetching history/);
+        assert.equal(cursor(), null, "the sync starts over next time");
+    });
+
+    test("an Actual failure while saving transactions is reported for that account and the bank is fetched again", async () => {
+        const { ctx, cursor } = await ready();
+        ctx.plaid.syncPages[""] = { added: [tx("boom-1", "acc-chk", "2025-06-10", 1)], next_cursor: "cur-b" };
+        wrapApi = (api) => ({ ...api, importTransactions: async () => { throw new Error("database is locked"); } });
+        let r;
+        try {
+            r = await ctx.call("POST", "/api/import", {});
+        } finally {
+            wrapApi = (api) => api;
+        }
+        assert.equal(r.body.ok, false);
+        assert.match(r.body.errors.join(), /Checking: .*database is locked/);
+        assert.equal(cursor(), null, "cursor not advanced");
+    });
+
+    test("a failed Plaid request during the balance check shows on that row, not as a failed check", async () => {
+        const { ctx } = await ready();
+        ctx.plaid.accountsError = plaidError("ITEM_LOGIN_REQUIRED");
+        const r = await ctx.call("POST", "/api/check", {});
+        assert.equal(r.status, 200);
+        const row = r.body.find((x) => x.name === "Checking");
+        assert.equal(row.match, false);
+        assert.ok(row.error, "the row says what went wrong");
+    });
+
+    test("when Actual can't be reached, the balance check and the account list say so", async () => {
+        const { ctx } = await ready();
+        actualFails = true;
+        try {
+            for (const [method, url] of [["POST", "/api/check"], ["GET", "/api/actual/accounts"]]) {
+                const r = await ctx.call(method, url, method === "POST" ? {} : undefined);
+                assert.equal(r.status, 502, url);
+                assert.match(r.body.error, /Could not connect to the Actual server/);
+            }
+        } finally {
+            actualFails = false;
+        }
+    });
+
+    test("an unexpected error is a plain 500 that doesn't leak details", async () => {
+        const { ctx } = await ready();
+        wrapApi = (api) => ({ ...api, getAccounts: async () => { throw new Error("secret internal detail"); } });
+        let r;
+        try {
+            r = await ctx.call("GET", "/api/actual/accounts");
+        } finally {
+            wrapApi = (api) => api;
+        }
+        assert.equal(r.status, 500);
+        assert.equal(r.body.error, "Something went wrong. Check the container logs.");
+        assert.ok(!JSON.stringify(r.body).includes("secret internal detail"));
+    });
+
+    test("Plaid refusing the public token is reported, and nothing is saved", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        ctx.plaid.exchangeError = plaidError("INVALID_PUBLIC_TOKEN");
+        const r = await ctx.call("POST", "/api/plaid/exchange", { publicToken: "bad", institutionId: "ins_1", accounts: LINK_ACCOUNTS });
+        assert.equal(r.status, 502);
+        assert.deepEqual((await ctx.call("GET", "/api/banks")).body.banks, []);
+    });
+
+    test("the bank's name is looked up when Plaid doesn't include it, and linking still works if that fails", async () => {
+        for (const [label, institutionError, bank] of [["found", null, "Looked-up Bank"], ["lookup fails", new Error("down"), "Test Bank"]]) {
+            const ctx = await makeApp();
+            await configure(ctx);
+            ctx.plaid.noInstitutionName = true;
+            ctx.plaid.institutionError = institutionError;
+            await linkBank(ctx);
+            const banks = (await ctx.call("GET", "/api/banks")).body.banks;
+            assert.equal(banks.length, 1, label);
+            assert.ok(banks[0].bank, label);
+            if (!institutionError) assert.equal(banks[0].bank, bank, label);
+        }
+    });
+});

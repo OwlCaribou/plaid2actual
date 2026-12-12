@@ -203,3 +203,30 @@ test("import errors name the transaction instead of only its bank id", () => {
         [undefined, "Unknown error"],
     ]) assert.equal(describeImportError(message, txs), expected);
 });
+
+test("ABN AMRO descriptions: each layout gives a payee and notes, and odd ones keep the raw text", () => {
+    const cases = [
+        ["TRTP iDEAL", "/TRTP/iDEAL/IBAN/NL00ABNA0123456789/BIC/ABNANL2A/NAME/Shop BV/REMI/Order 5/EREF/x", "Shop BV", "Order 5"],
+        ["TRTP direct debit", "/TRTP/SEPA Incasso algemeen doorlopend/CSID/NL01/NAME/Energy Co/MARF/m1/REMI/Bill 7/IBAN/NL02", "Energy Co", "Bill 7"],
+        ["SEPA iDEAL", "SEPA iDEAL IBAN: NL00 BIC: ABNANL2A Naam: Webshop Omschrijving: Order 9 Kenmerk: 1", "Webshop", "Order 9"],
+        ["card payment", "BEA NR:AB12 Jumbo 1234,Betaalpas Jumbo Utrecht PAS544 Apple Pay", "Jumbo Utrecht", "BEA NR:AB12 Jumbo 1234,Betaalpas Jumbo Utrecht PAS544 Apple Pay"],
+        ["direct debit with a mandate", "SEPA Incasso algemeen doorlopend Incassant: NL1 Naam: Energy Co Machtiging: 77 Omschrijving: Bill 7 IBAN: NL2", "Energy Co", "Bill 7"],
+        ["direct debit without a mandate", "SEPA Incasso algemeen doorlopend Naam: Energy Co Omschrijving: Bill 7 IBAN: NL2", "Energy Co", "Bill 7"],
+        ["transfer, name only", "SEPA Overboeking IBAN: NL00 Naam: J Jansen", "J Jansen", ""],
+        ["transfer, no reference number", "SEPA Overboeking IBAN: NL00 Naam: J Jansen Omschrijving: Rent", "J Jansen", "Rent"],
+        ["transfer without a name", "SEPA Overboeking something", "SEPA Overboeking something", ""],
+        ["a layout we don't know", "TRTP weird", "TRTP weird", "TRTP weird"],
+        ["a payee that parses to nothing", "BEA NR:AB12,Betaalpas PAS544", "BEA NR:AB12,Betaalpas PAS544", "BEA NR:AB12,Betaalpas PAS544"],
+    ];
+    for (const [label, name, payee, notes] of cases) {
+        const m = mapTransaction("acct", "ABN AMRO", T("t", "2025-01-01", 9, { name }));
+        assert.deepEqual([m.payee_name, m.notes], [payee, notes], label);
+    }
+});
+
+test("a dry run counts what would happen without touching Actual", async () => {
+    const before = (await all()).length;
+    const result = await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("dry-1", "2025-06-20", 5), T("dry-2", "2025-06-21", 6)] }), { dryRun: true });
+    assert.deepEqual([result.added, result.updated, result.removed, result.errors], [2, 0, 0, []]);
+    assert.equal((await all()).length, before);
+});
