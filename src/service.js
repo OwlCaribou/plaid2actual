@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { PlaidTimeoutError } from "plaid";
 import { createPlaidClient, syncItemTransactions, describeError, plaidErrorCode } from "./plaid.js";
 import { PlaidEnv, PLAID_ENVS } from "./plaid-env.js";
+import { unlockUserKeys, wrapForAutoUnlock, unwrapAutoUnlock, MIN_UNLOCK_SECRET } from "./secrets.js";
 import { applyPlaidChanges, getBalance, ActualError } from "./actual.js";
 import { linkLanguage, mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, findDuplicateItem, DuplicateReason, RELINK_ERROR_CODES } from "./helpers.js";
 
@@ -120,7 +121,7 @@ function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
     }
 }
 
-export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = PlaidEnv.PRODUCTION }) {
+export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = PlaidEnv.PRODUCTION, unlockKeyFile = () => ({ status: "missing" }) }) {
     // Always Production for users. Only tests pass PlaidEnv.SANDBOX (there is deliberately no setting or env var for it).
     if (!PLAID_ENVS.includes(plaidEnv)) throw new Error(`Unknown Plaid environment: ${plaidEnv}`);
     const running = new Set();
@@ -285,6 +286,58 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             user.sync.intervalMinutes = intervalMinutes;
         });
         return getSyncSettings(userId);
+    }
+
+    // --- Keep importing after a restart (opt-in) --------------------------------------------------
+
+    /** Whether it's on, whether the unlock key file is there, and whether the two still match. */
+    function getAutoUnlock(userId) {
+        const user = readUser(userId);
+        const file = unlockKeyFile();
+        const enabled = Boolean(user.autoUnlock);
+        const working = enabled && file.status === "ok" && unwrapAutoUnlock(file.secret, user.autoUnlock) !== null;
+        return { enabled, keyFile: file.status, working };
+    }
+
+    /**
+     * Turn it on (needs the password and the unlock key file) or off. Turning it on stores the user's data key
+     * wrapped with the unlock key file, so a restart can unlock without a login. Turning it off deletes that.
+     */
+    async function setAutoUnlock(userId, { enabled, password } = {}) {
+        if (typeof enabled !== "boolean") throw new UserError("Say whether to turn it on or off.");
+        if (!enabled) {
+            await updateUser(userId, (user) => {
+                delete user.autoUnlock;
+            });
+            return getAutoUnlock(userId);
+        }
+        const file = unlockKeyFile();
+        if (file.status === "missing") throw new UserError("The unlock key file isn't mounted in the container. See the README, then restart plaid2actual.", 409);
+        if (file.status === "too-short") throw new UserError(`The unlock key file is too short: use at least ${MIN_UNLOCK_SECRET} characters (openssl rand -hex 32).`, 409);
+        const cipher = await unlockUserKeys(String(password ?? ""), db.read().users.find((u) => u.id === userId).keys);
+        if (!cipher) throw new UserError("That password isn't right.", 403);
+        const wrapped = wrapForAutoUnlock(cipher, file.secret);
+        await updateUser(userId, (user) => {
+            user.autoUnlock = wrapped;
+        });
+        return getAutoUnlock(userId);
+    }
+
+    /**
+     * At startup: unlock the users who turned this on, so their imports resume without a login.
+     * @returns {Array<{userId: string, unlocked: boolean, reason?: string}>}
+     */
+    function unlockAtStartup() {
+        const results = [];
+        for (const { id } of db.read().users) {
+            const wrapped = db.read().data[id]?.autoUnlock;
+            if (!wrapped) continue;
+            const file = unlockKeyFile();
+            const cipher = file.status === "ok" ? unwrapAutoUnlock(file.secret, wrapped) : null;
+            if (cipher) keys.set(id, cipher);
+            results.push({ userId: id, unlocked: Boolean(cipher), ...(cipher ? {} : { reason: file.status === "ok" ? "the unlock key file doesn't match" : `the unlock key file is ${file.status}` }) });
+        }
+        return results;
     }
 
     // --- Banks ----------------------------------------------------------------------------------
@@ -846,6 +899,9 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         listBudgets,
         selectBudget,
         getSyncSettings,
+        getAutoUnlock,
+        setAutoUnlock,
+        unlockAtStartup,
         updateSyncSettings,
         listBanks,
         linkToken,

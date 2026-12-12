@@ -139,11 +139,13 @@ async function makeApp({ plaidEnv = "production", daysBackToSync } = {}) {
     const db = await openDb(file);
     const plaid = fakePlaid();
     let now = Date.parse("2025-07-01T12:00:00Z");
+    let unlockFile = { status: "missing" }; // what readUnlockKeyFile would say
     const clock = () => new Date(now);
     // A "process": its own keyring and session key, like one run of the container.
     const boot = async () => {
         const keys = createKeyring();
-        const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock, plaidEnv, ...(daysBackToSync ? { daysBackToSync } : {}) });
+        const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock, plaidEnv, unlockKeyFile: () => unlockFile, ...(daysBackToSync ? { daysBackToSync } : {}) });
+        service.unlockAtStartup();
         const app = buildApp({ db, keys, service, clock });
         await app.ready();
         return { keys, service, app };
@@ -160,6 +162,7 @@ async function makeApp({ plaidEnv = "production", daysBackToSync } = {}) {
             ({ keys, service, app } = await boot());
         },
         advance: (ms) => (now += ms),
+        setUnlockFile: (f) => (unlockFile = f),
         cookie: null,
         async call(method, url, payload, { cookie = ctx.cookie, headers = {} } = {}) {
             const res = await app.inject({ method, url, payload, headers: { ...(cookie ? { cookie } : {}), ...headers } });
@@ -296,6 +299,7 @@ describe("account setup and login", () => {
 
 describe("sessions", () => {
     const protectedRoutes = [
+        ["GET", "/api/settings/auto-unlock"], ["PUT", "/api/settings/auto-unlock"],
         ["GET", "/api/status"], ["GET", "/api/settings/plaid"], ["PUT", "/api/settings/plaid"], ["GET", "/api/settings/actual"],
         ["PUT", "/api/settings/actual"], ["GET", "/api/actual/budgets"], ["PUT", "/api/settings/actual/budget"],
         ["GET", "/api/settings/sync"], ["PUT", "/api/settings/sync"], ["GET", "/api/banks"], ["POST", "/api/plaid/link-token"],
@@ -1508,5 +1512,97 @@ describe("when things go wrong", () => {
             assert.equal(banks.length, 1, label);
             assert.equal(banks[0].bank, bank, label);
         }
+    });
+});
+
+describe("keeping imports running after a restart (opt-in)", () => {
+    const SECRET = "a".repeat(64);
+    const PASSWORD = "correct horse battery";
+    const setup = async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        await linkBank(ctx);
+        await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
+        return ctx;
+    };
+    const turnOn = (ctx, password = PASSWORD) => ctx.call("PUT", "/api/settings/auto-unlock", { enabled: true, password });
+    const health = async (ctx) => (await ctx.call("GET", "/api/health", undefined, { cookie: null })).status;
+
+    test("it is off by default, and a restart then waits for a login", async () => {
+        const ctx = await setup();
+        ctx.setUnlockFile({ status: "ok", secret: SECRET });
+        assert.deepEqual((await ctx.call("GET", "/api/settings/auto-unlock")).body, { enabled: false, keyFile: "ok", working: false });
+        await ctx.restart();
+        assert.equal(await health(ctx), 503);
+    });
+
+    test("turned on, a restart unlocks the credentials without a login, but changes still need one", async () => {
+        const ctx = await setup();
+        ctx.setUnlockFile({ status: "ok", secret: SECRET });
+        const on = await turnOn(ctx);
+        assert.deepEqual([on.status, on.body], [200, { enabled: true, keyFile: "ok", working: true }]);
+
+        await ctx.restart();
+        const userId = ctx.db.read().users[0].id;
+        assert.equal(ctx.keys.has(userId), true);
+        assert.equal(await health(ctx), 200);
+        await ctx.service.importNow(userId, { trigger: "schedule" }); // no login needed
+        assert.equal((await ctx.call("GET", "/api/settings/plaid", undefined, { cookie: null })).status, 401);
+        assert.equal((await ctx.call("PUT", "/api/mappings", {}, { cookie: null })).status, 401);
+        // Logging in still works, and nothing else changed.
+        const login = await ctx.call("POST", "/api/login", { password: PASSWORD }, { cookie: null });
+        assert.equal(login.status, 200);
+    });
+
+    test("the stored copy can't be read without the key file, and doesn't hold the key", async () => {
+        const ctx = await setup();
+        ctx.setUnlockFile({ status: "ok", secret: SECRET });
+        await turnOn(ctx);
+        const wrapped = ctx.db.read().data[ctx.db.read().users[0].id].autoUnlock;
+        assert.match(wrapped, /^v1:/);
+        const { unwrapAutoUnlock } = await import("../src/secrets.js");
+        assert.equal(unwrapAutoUnlock("b".repeat(64), wrapped), null);
+        assert.ok(unwrapAutoUnlock(SECRET, wrapped));
+        assert.ok(!ctx.raw().includes(SECRET), "the key file's contents are never stored");
+    });
+
+    test("a missing, changed or too-short key file leaves it locked, and says why", async () => {
+        const ctx = await setup();
+        ctx.setUnlockFile({ status: "ok", secret: SECRET });
+        await turnOn(ctx);
+        for (const [file, keyFile] of [[{ status: "missing" }, "missing"], [{ status: "ok", secret: "c".repeat(64) }, "ok"], [{ status: "too-short" }, "too-short"]]) {
+            ctx.setUnlockFile(file);
+            await ctx.restart();
+            assert.equal(await health(ctx), 503, keyFile);
+            const login = await ctx.call("POST", "/api/login", { password: PASSWORD }, { cookie: null });
+            ctx.cookie = sessionCookie(login.res);
+            assert.deepEqual((await ctx.call("GET", "/api/settings/auto-unlock")).body, { enabled: true, keyFile, working: false }, keyFile);
+        }
+    });
+
+    test("turning it on needs the right password and a usable key file", async () => {
+        const ctx = await setup();
+        let r = await turnOn(ctx);
+        assert.equal(r.status, 409);
+        assert.match(r.body.error, /isn't mounted/);
+        ctx.setUnlockFile({ status: "too-short" });
+        assert.match((await turnOn(ctx)).body.error, /too short/);
+        ctx.setUnlockFile({ status: "ok", secret: SECRET });
+        r = await turnOn(ctx, "not my password");
+        assert.equal(r.status, 403, "a wrong password isn't a logged-out session (401)");
+        assert.equal((await turnOn(ctx, "")).status, 403);
+        assert.equal((await ctx.call("PUT", "/api/settings/auto-unlock", { password: PASSWORD })).status, 400);
+        assert.equal((await ctx.call("GET", "/api/settings/auto-unlock")).body.enabled, false);
+    });
+
+    test("turning it off deletes the stored copy, and the next restart waits for a login again", async () => {
+        const ctx = await setup();
+        ctx.setUnlockFile({ status: "ok", secret: SECRET });
+        await turnOn(ctx);
+        const off = await ctx.call("PUT", "/api/settings/auto-unlock", { enabled: false });
+        assert.deepEqual(off.body, { enabled: false, keyFile: "ok", working: false });
+        assert.equal(ctx.db.read().data[ctx.db.read().users[0].id].autoUnlock, undefined);
+        await ctx.restart();
+        assert.equal(await health(ctx), 503);
     });
 });

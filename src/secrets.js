@@ -35,7 +35,7 @@ function open(key, blob) {
  * @param {Buffer} dataKey 32 bytes
  */
 export function createCipher(dataKey) {
-    return {
+    const cipher = {
         /** Empty values stay empty so "not set" is visible without decrypting. */
         encrypt(plain) {
             if (plain == null || plain === "") return "";
@@ -46,6 +46,33 @@ export function createCipher(dataKey) {
             return open(dataKey, blob).toString("utf8");
         },
     };
+    dataKeys.set(cipher, dataKey);
+    return cipher;
+}
+
+// The raw data keys stay out of reach of everything but the two auto-unlock functions below.
+const dataKeys = new WeakMap();
+
+/** The shortest unlock key file we accept (`openssl rand -hex 32` makes 64 characters). */
+export const MIN_UNLOCK_SECRET = 32;
+
+const unlockKey = (secret) => Buffer.from(crypto.hkdfSync("sha256", secret, "plaid2actual", "auto-unlock v1", 32));
+
+/**
+ * Wrap a user's data key with the unlock key file's contents, for the opt-in "keep importing after a restart".
+ * Whoever has both this blob and the key file can read the user's secrets, so they must live apart.
+ */
+export function wrapForAutoUnlock(cipher, secret) {
+    return seal(unlockKey(secret), dataKeys.get(cipher));
+}
+
+/** The user's cipher from a wrapped data key and the unlock key file's contents, or null if they don't match. */
+export function unwrapAutoUnlock(secret, blob) {
+    try {
+        return createCipher(open(unlockKey(secret), blob));
+    } catch {
+        return null;
+    }
 }
 
 async function passwordKey(password, salt, kdf) {

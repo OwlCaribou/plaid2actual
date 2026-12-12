@@ -64,3 +64,14 @@ test("the keyring holds unlocked keys in memory", () => {
     assert.equal(keys.get("u1"), cipher);
     assert.equal(keys.has("u1"), true);
 });
+
+test("the key file wraps the data key, and only the same key file unwraps it", async () => {
+    const { wrapForAutoUnlock, unwrapAutoUnlock } = await import("../src/secrets.js");
+    const { cipher } = await createUserKeys("correct horse battery");
+    const blob = wrapForAutoUnlock(cipher, "x".repeat(64));
+    assert.match(blob, /^v1:/);
+    assert.equal(unwrapAutoUnlock("y".repeat(64), blob), null);
+    assert.equal(unwrapAutoUnlock("x".repeat(64), "garbage"), null);
+    const again = unwrapAutoUnlock("x".repeat(64), blob);
+    assert.equal(again.decrypt(cipher.encrypt("token")), "token", "the unwrapped cipher is the same key");
+});

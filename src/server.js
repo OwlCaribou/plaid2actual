@@ -171,6 +171,8 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         api.put("/api/settings/actual", async (r) => service.updateActualSettings(id(r), r.body));
         api.get("/api/actual/budgets", async (r) => service.listBudgets(id(r)));
         api.put("/api/settings/actual/budget", async (r) => service.selectBudget(id(r), r.body?.budgetId));
+        api.get("/api/settings/auto-unlock", async (r) => service.getAutoUnlock(id(r)));
+        api.put("/api/settings/auto-unlock", async (r) => service.setAutoUnlock(id(r), r.body));
         api.get("/api/settings/sync", async (r) => service.getSyncSettings(id(r)));
         api.put("/api/settings/sync", async (r) => service.updateSyncSettings(id(r), r.body));
 

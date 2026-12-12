@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from "node:path";
 import { PlaidEnv } from "./plaid-env.js";
-import { configDir, plaidEnvFromEnv, PORT, ConfigError } from "./config.js";
+import { configDir, plaidEnvFromEnv, readUnlockKeyFile, PORT, ConfigError } from "./config.js";
 import { createKeyring } from "./secrets.js";
 import { openDb } from "./db.js";
 import { createActualRunner } from "./actual.js";
@@ -19,7 +19,10 @@ async function main() {
     if (plaidEnv === PlaidEnv.SANDBOX) {
         console.warn("TEST MODE: using Plaid Sandbox (fake banks and transactions). Never use this for your real budget.");
     }
-    const service = createService({ db, keys, actual, plaidEnv });
+    const service = createService({ db, keys, actual, plaidEnv, unlockKeyFile: readUnlockKeyFile });
+    for (const r of service.unlockAtStartup()) {
+        console.log(r.unlocked ? "Unlocked your saved credentials with the unlock key file: imports continue after this restart." : `Could not unlock automatically (${r.reason}). Log in to resume imports.`);
+    }
     const scheduler = createScheduler({ db, service });
     const app = buildApp({ db, keys, service, logLevel: process.env.DEBUG ? "info" : "error" });
 

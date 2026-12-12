@@ -15,3 +15,19 @@ test("Plaid is Production unless the test-only switch asks for Sandbox", () => {
         assert.throws(() => plaidEnvFromEnv({ PLAID2ACTUAL_TEST_PLAID_ENV: bad }), (e) => e instanceof ConfigError, bad);
     }
 });
+
+test("the unlock key file is only used when it exists and is long enough", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { readUnlockKeyFile } = await import("../src/config.js");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "p2a-unlock-"));
+    const write = (text) => {
+        const f = path.join(dir, "key");
+        fs.writeFileSync(f, text);
+        return f;
+    };
+    assert.deepEqual(readUnlockKeyFile(path.join(dir, "nope")), { status: "missing" });
+    assert.deepEqual(readUnlockKeyFile(write("short")), { status: "too-short" });
+    assert.deepEqual(readUnlockKeyFile(write("k".repeat(64) + "\n")), { status: "ok", secret: "k".repeat(64) }, "a trailing newline is ignored");
+});

@@ -1,3 +1,3 @@
 # TODO
 
-- [ ] **Keep importing after a restart (opt-in).** Off by default. The user creates a key file and mounts it as a Docker secret (`/run/secrets/unlock_key`). While logged in, they turn on "Keep importing after a restart", and the app wraps its data key with that key and stores the wrapped copy in `/config`. On startup, if the secret file and the wrapped copy both exist, the keys unlock and scheduled imports resume. Otherwise it stays locked until login, as today. Turning the setting off deletes the wrapped copy. Changes (settings, linking, mappings) still need the password. Trade-off to state in the README: anyone with the host or both the secret file and `/config` can read the credentials, so the secrets folder must stay out of backups. After this, `/api/health` should return 503 only when imports are actually stuck.
+Nothing open.

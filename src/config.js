@@ -1,7 +1,26 @@
+import fs from "node:fs";
 import { PlaidEnv } from "./plaid-env.js";
+import { MIN_UNLOCK_SECRET } from "./secrets.js";
 
 /** Port the web UI listens on inside the container. Publish a different host port to change it. */
 export const PORT = 3000;
+
+/** Where Docker mounts the optional unlock key (a Docker secret named unlock_key). */
+export const UNLOCK_KEY_FILE = "/run/secrets/unlock_key";
+
+/**
+ * The unlock key file, for "keep importing after a restart".
+ * @returns {{status: "missing" | "too-short" | "ok", secret?: string}}
+ */
+export function readUnlockKeyFile(file = UNLOCK_KEY_FILE) {
+    let text;
+    try {
+        text = fs.readFileSync(file, "utf8").trim();
+    } catch {
+        return { status: "missing" };
+    }
+    return text.length >= MIN_UNLOCK_SECRET ? { status: "ok", secret: text } : { status: "too-short" };
+}
 
 /**
  * Invalid or missing configuration that retrying can't fix. The process exits with code 2 for these.

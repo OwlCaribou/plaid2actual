@@ -72,7 +72,48 @@ To bring a bank's history in again (for example after clearing transactions in A
 
 `/config` holds your settings, linked banks and sync progress. Your Plaid and Actual credentials and bank access tokens are encrypted with a key that only your password can unlock; neither the password nor a hash of it is stored. plaid2actual also keeps no local copy of your budget: it downloads it for each import and deletes it afterwards, along with the Actual server's login token. So a copy of `/config` on its own is useless without the password.
 
-**After plaid2actual restarts** (a container restart, an update, a reboot), scheduled imports wait until you log in once, because nothing else can unlock your credentials. Logging out doesn't pause them.
+**After plaid2actual restarts** (a container restart, an update, a reboot), scheduled imports wait until you log in once, because nothing else can unlock your credentials. Logging out doesn't pause them. You can [opt out of this wait](#keeping-imports-running-after-a-restart), with trade-offs.
+
+### Keeping imports running after a restart
+
+By default, a restart (an update, a reboot, a crash) pauses imports until you log in, because your password is the only thing that can unlock your saved credentials. You can turn that off, **at the cost of weaker protection**. Read the risks before you do.
+
+**How it works.** You give the container a random *unlock key file*. When you turn the setting on, plaid2actual uses that file to store a second, sealed copy of its encryption key in `/config`. After a restart it opens that copy with the file and carries on importing. Changing anything (settings, linking or unlinking banks, mappings) still needs your password: only the scheduled imports skip the login. Your password is still never stored.
+
+**Set it up**
+
+1. Create the key file outside your `config` folder, readable only by you:
+
+   ```sh
+   mkdir -p secrets && chmod 700 secrets
+   openssl rand -hex 32 > secrets/unlock_key
+   chmod 600 secrets/unlock_key
+   ```
+
+2. In `docker-compose.yml`, uncomment the two `secrets:` blocks (the one under the service and the one at the bottom) so the file is mounted at `/run/secrets/unlock_key`. Then run `docker compose up -d`.
+3. In the app, open **Sync & history → After a restart**, enter your password and click **Turn on**.
+
+To turn it off, click **Turn off** there. That deletes the sealed copy, so the next restart waits for a login again. Deleting or changing the key file does the same in effect: imports then wait for a login, and the page says why.
+
+**Risks**
+
+- **Anyone who has both the key file and your `/config` folder can read your Plaid secret, your bank access tokens and your Actual API key.** Without this setting, a copy of `/config` alone is useless. With it, the key file is the only thing standing in the way.
+- **Anyone who can run commands on the host or inside the container can read the key file**, and so can any bug or compromised dependency in the app that reads files. A stolen access token can read your bank transactions and balances, though it can't move money.
+- **Your Plaid secret and Actual API key are usable too.** Anyone with them can use your Plaid account and read your budget.
+- **A leaked or backed-up key file can't be recalled.** If you think it was exposed, turn the setting off, delete the file, and create a new Plaid secret and Actual API key.
+
+**Best practices**
+
+- **Keep the key file away from `/config`.** Don't put them in the same folder, the same backup, the same cloud-sync folder or the same git repository. Add `secrets/` to your backup exclusions and to `.gitignore`.
+- **Make it random and long**: `openssl rand -hex 32`. plaid2actual refuses anything shorter than 32 characters. Never reuse your password or any other secret.
+- **Restrict access**: `chmod 600` on the file, `chmod 700` on its folder, owned by the user who runs Docker. Don't give it to other containers.
+- **Don't pass it as an environment variable.** Those show up in `docker inspect` and in process listings. A mounted secret file doesn't.
+- **Protect the host.** Use full-disk encryption, and keep the machine and your Docker access limited to people you trust.
+- **Back up `/config` and the key file separately**, in different places, and only if you need both.
+- **Rotate if in doubt.** Turn the setting off, replace the file with a new random one, and turn it on again.
+- **Use the monitor.** The Uptime Kuma check below still tells you if imports stop for any reason.
+
+If you can log in after a restart, leaving this off is the safer choice.
 
 ### Getting alerted when imports are waiting for a login
 
