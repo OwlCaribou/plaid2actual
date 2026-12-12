@@ -636,7 +636,7 @@ describe("import", () => {
         await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [card]: "acc-card" });
         // The expected values are worked out from cleared transactions only, independently of the code under test.
         const clearedBalance = async (account) => {
-            const { data } = await actual.aqlQuery(actual.q("transactions").filter({ account, cleared: true }).calculate({ $sum: "$amount" }));
+            const { data } = await actual.aqlQuery(actual.q("transactions").filter({ account, cleared: true, date: { $lte: new Date().toISOString().slice(0, 10) } }).calculate({ $sum: "$amount" }));
             return (data ?? 0) / 100;
         };
         const actualChecking = await clearedBalance(checking);

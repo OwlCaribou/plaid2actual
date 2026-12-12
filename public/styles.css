@@ -210,6 +210,7 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
 .btn[aria-busy="true"]::before { content: ""; width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
 
 .form { display: grid; gap: var(--s4); max-width: 560px; }
+.form--wide { max-width: none; }
 .form__actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .field { display: grid; gap: 6px; }
 .field label { font-weight: 600; font-size: 0.9rem; }

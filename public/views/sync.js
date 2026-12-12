@@ -69,7 +69,7 @@ function scheduleForm(ctx, settings, status) {
 function importForm(ctx, ready) {
     const error = errorSlot();
     const run = h("button", { class: "btn btn--primary", type: "submit", disabled: !ready }, "Import now");
-    const form = h("form", { class: "form", style: "max-width:none" },
+    const form = h("form", { class: "form form--wide" },
         !ready && callout("info", h("p", {}, "Finish setting up (Plaid, Actual, a linked bank and at least one mapped account) to import.")),
         h("p", { class: "muted" }, "Imports everything new since the last import. Where a bank account's history starts is set by its start date on ", h("a", { href: "#mapping" }, "Account mapping"), "."),
         error.el,
