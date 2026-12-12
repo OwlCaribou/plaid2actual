@@ -12,6 +12,15 @@ import { createService } from "../src/service.js";
 import { buildApp } from "../src/server.js";
 import { ActualError } from "../src/actual.js";
 
+/** Wait until `check()` is true, for up to 10 seconds: a busy machine can take far longer than a few event-loop turns. */
+async function until(check, what) {
+    for (let i = 0; i < 1000; i++) {
+        if (check()) return;
+        await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.fail(`timed out waiting for: ${what}`);
+}
+
 const PLAID_SECRET = "plaid-secret-value-123";
 const ACTUAL_API_KEY = "actual-api-key-value-456";
 const ACCESS_TOKEN = "access-sandbox-token-789";
@@ -1341,11 +1350,11 @@ describe("never linking the same bank login twice", () => {
         let release;
         ctx.plaid.accountsGate = new Promise((resolve) => { release = resolve; });
         const first = exchange(ctx, { accounts: LINK_ACCOUNTS }); // stalls loading its accounts
-        for (let i = 0; i < 1000 && exchanges(ctx) < 1; i++) await new Promise((r) => setImmediate(r));
+        await until(() => exchanges(ctx) >= 1, "the first bank to be exchanged");
 
         // Another bank: its own account loading stalls too, but it gets through the queue and is exchanged.
         const other = exchange(ctx, { institutionId: "ins_2", accounts: [{ name: "Other", mask: "7777" }] });
-        for (let i = 0; i < 1000 && exchanges(ctx) < 2; i++) await new Promise((r) => setImmediate(r));
+        await until(() => exchanges(ctx) >= 2, "the other bank to be exchanged");
         assert.equal(exchanges(ctx), 2, "a different bank was linked while the first was still loading");
         const sameBank = await exchange(ctx, { accounts: [{ name: "Savings", mask: "9999" }] });
         assert.equal(sameBank.body.reason, "accounts-unknown", "same bank refused until its accounts are known");
