@@ -17,6 +17,20 @@ export function section(title, description, ...children) {
         children);
 }
 
+/**
+ * A small (i) button that shows or hides a short note, for detail that shouldn't be on the page all the time.
+ * @param {string} text the note
+ */
+export function infoTip(text) {
+    const note = h("span", { class: "info-tip__text", id: `tip-${Math.random().toString(36).slice(2, 8)}`, hidden: true }, text);
+    const button = h("button", { class: "info-tip__btn", type: "button", "aria-label": "More information", "aria-expanded": "false", "aria-controls": note.id }, "i");
+    button.addEventListener("click", () => {
+        note.hidden = !note.hidden;
+        button.setAttribute("aria-expanded", String(!note.hidden));
+    });
+    return h("span", { class: "info-tip" }, button, note);
+}
+
 export function card(...children) {
     return h("div", { class: "card" }, children);
 }

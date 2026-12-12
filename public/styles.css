@@ -142,12 +142,18 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
 /* --- Page structure -------------------------------------------------------------------------- */
 
 .page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s4); }
-.page-header__text { display: grid; gap: var(--s2); min-width: 0; max-width: 62ch; }
+.page-header__text { display: grid; gap: var(--s2); min-width: 0; }
 .page-header__desc { color: var(--muted); }
 .page-header__actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 
 .section { display: grid; gap: var(--s4); }
-.section__head { display: grid; gap: var(--s1); max-width: 65ch; }
+.section__head { display: grid; gap: var(--s1); }
+/* A small (i) button that shows or hides a short note. */
+.info-tip__btn { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: 6px; padding: 0; vertical-align: middle; border-radius: 50%; border: 1px solid var(--muted); background: transparent; color: var(--muted); font: italic 700 0.72rem/1 Georgia, serif; cursor: pointer; }
+.info-tip__btn:hover, .info-tip__btn[aria-expanded="true"] { color: var(--fg); border-color: var(--fg); }
+.info-tip__btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.info-tip__text { display: block; margin-top: var(--s2); padding: var(--s3); border-radius: 6px; background: var(--surface-2); color: var(--fg); font-size: 0.88rem; }
+.info-tip__text[hidden] { display: none; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: var(--s5); min-width: 0; }
 .card--flush { padding: 0; overflow: hidden; }

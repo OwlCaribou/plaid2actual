@@ -1,7 +1,7 @@
 /** Sync & history: how often to import, import now, past runs, and the balance check. */
 import { h } from "../lib/dom.js";
 import { api } from "../lib/api.js";
-import { pageHeader, section, card, chip, field, errorSlot, busy, toast, callout } from "../lib/ui.js";
+import { pageHeader, section, card, chip, field, errorSlot, busy, toast, callout, infoTip } from "../lib/ui.js";
 import { dateTime, relativeTime, duration, money } from "../lib/format.js";
 
 const PRESETS = [60, 180, 360, 720, 1440];
@@ -24,7 +24,10 @@ export async function render(ctx) {
         section("Schedule", "Plaid checks your banks for new transactions one to four times a day, so importing more often than every few hours rarely finds more.", card(scheduleForm(ctx, settings, status))),
         section("Import now", null, card(importForm(ctx, ready))),
         section("Recent imports", "The last 20 imports, newest first.", runsTable(runs)),
-        section("Balance check", "Compares each account's cleared balance in Actual (uncleared transactions aren't counted) with what your bank reports through Plaid. Plaid's balances can be a few hours old.", card(balanceCheck(ready))));
+        section("Balance check", [
+            "Compares each account's cleared balance in Actual with what your bank reports through Plaid. Plaid's balances can be a few hours old.",
+            infoTip("Only cleared transactions in Actual are counted, so uncleared ones (including a starting balance you haven't cleared) are left out. Plaid's current balance normally leaves out pending transactions, but some banks include pending charges for credit cards and loans. Those accounts can show a small mismatch until the charge posts."),
+        ], card(balanceCheck(ready))));
 }
 
 function scheduleForm(ctx, settings, status) {
@@ -66,7 +69,7 @@ function scheduleForm(ctx, settings, status) {
 function importForm(ctx, ready) {
     const error = errorSlot();
     const run = h("button", { class: "btn btn--primary", type: "submit", disabled: !ready }, "Import now");
-    const form = h("form", { class: "form" },
+    const form = h("form", { class: "form", style: "max-width:none" },
         !ready && callout("info", h("p", {}, "Finish setting up (Plaid, Actual, a linked bank and at least one mapped account) to import.")),
         h("p", { class: "muted" }, "Imports everything new since the last import. Where a bank account's history starts is set by its start date on ", h("a", { href: "#mapping" }, "Account mapping"), "."),
         error.el,

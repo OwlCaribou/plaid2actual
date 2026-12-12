@@ -629,23 +629,38 @@ describe("import", () => {
         assert.equal((await ctx.call("POST", "/api/import", {})).status, 200, "allowed again afterwards");
     });
 
-    test("balance check compares Actual with Plaid in Actual's sign convention", async () => {
+    test("balance check compares Actual's cleared balance with Plaid in Actual's sign convention", async () => {
         const ctx = await makeApp();
         await configure(ctx);
         await linkBank(ctx);
         await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk", [card]: "acc-card" });
-        const actualChecking = await actual.getAccountBalance(checking) / 100;
-        const actualCard = await actual.getAccountBalance(card) / 100;
+        // The expected values are worked out from cleared transactions only, independently of the code under test.
+        const clearedBalance = async (account) => {
+            const { data } = await actual.aqlQuery(actual.q("transactions").filter({ account, cleared: true }).calculate({ $sum: "$amount" }));
+            return (data ?? 0) / 100;
+        };
+        const actualChecking = await clearedBalance(checking);
+        const actualCard = await clearedBalance(card);
         ctx.plaid.accounts[0].balances.current = actualChecking; // matches
         ctx.plaid.accounts[1].balances.current = -actualCard + 5; // credit: Plaid shows the amount owed
 
-        const rows = (await ctx.call("POST", "/api/check", {})).body;
+        // An uncleared transaction in Actual (such as a pending one) must not change the result.
+        await actual.addTransactions(checking, [{ date: "2025-06-30", amount: 123456, cleared: false, imported_id: "uncleared-fixture" }]);
+        let rows;
+        try {
+            rows = (await ctx.call("POST", "/api/check", {})).body;
+        } finally {
+            const { data } = await actual.aqlQuery(actual.q("transactions").filter({ imported_id: "uncleared-fixture" }).select("id"));
+            for (const row of data) await actual.deleteTransaction(row.id);
+        }
         const byName = Object.fromEntries(rows.map((r) => [r.name, r]));
         assert.equal(byName.Checking.match, true);
+        assert.equal(byName.Checking.actual, actualChecking);
         assert.equal(byName.Card.match, false);
         assert.equal(byName.Card.diff, 5);
         assert.equal(byName.Card.bank, "Test Bank");
     });
+
 });
 
 describe("review fixes", () => {
