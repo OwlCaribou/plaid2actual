@@ -13,12 +13,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as actualApi from "@actual-app/api";
-import { openDb } from "../../db.js";
-import { createKeyring } from "../../secrets.js";
-import { createActualRunner } from "../../actual.js";
-import { createService } from "../../service.js";
-import { buildApp } from "../../server.js";
-import { createPlaidClient, describeError } from "../../plaid.js";
+import { openDb } from "../../src/db.js";
+import { createKeyring } from "../../src/secrets.js";
+import { createActualRunner } from "../../src/actual.js";
+import { createService } from "../../src/service.js";
+import { buildApp } from "../../src/server.js";
+import { createPlaidClient, describeError } from "../../src/plaid.js";
 
 const env = process.env;
 const configured = ["PLAID_CLIENT_ID", "PLAID_SANDBOX_SECRET", "ACTUAL_TEST_SERVER_URL", "ACTUAL_TEST_PASSWORD"].every((k) => env[k]);

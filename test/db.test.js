@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { openDb, emptyDb } from "../db.js";
+import { openDb, emptyDb } from "../src/db.js";
 
 const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "p2a-db-")), "db.json");
 

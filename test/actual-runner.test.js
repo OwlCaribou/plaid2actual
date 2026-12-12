@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createActualRunner, ActualError } from "../actual.js";
+import { createActualRunner, ActualError } from "../src/actual.js";
 
 /** A fake @actual-app/api that records calls and detects overlapping use. */
 function fakeApi({ initFails = false, downloadFails = false } = {}) {

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as actual from "@actual-app/api";
-import { applyPlaidChanges, mapTransaction, budgetChoices, describeImportError, getBalance } from "../actual.js";
+import { applyPlaidChanges, mapTransaction, budgetChoices, describeImportError, getBalance } from "../src/actual.js";
 
 /** Plaid-shaped transaction for Plaid account "pa1". Plaid amounts are positive for money out. */
 const T = (id, date, amount, extra = {}) => ({

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { configDir, plaidEnvFromEnv, ConfigError } from "../config.js";
+import { configDir, plaidEnvFromEnv, ConfigError } from "../src/config.js";
 
 test("configDir is required (only the Docker image sets it)", () => {
     assert.throws(() => configDir({}), (e) => e instanceof ConfigError && /runs in Docker/.test(e.message));

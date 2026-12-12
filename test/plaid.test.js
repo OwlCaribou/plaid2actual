@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PlaidError } from "plaid";
-import { syncItemTransactions, plaidErrorCode, describeError } from "../plaid.js";
+import { syncItemTransactions, plaidErrorCode, describeError } from "../src/plaid.js";
 
 const plaidError = (error_code, error_message = "boom") =>
     new PlaidError({ message: error_message, statusCode: 400, body: { error_code, error_message, request_id: "req123" } });
@@ -80,7 +80,7 @@ test("describeError formats Plaid errors and plain errors", () => {
 });
 
 test("the Plaid client times out stalled requests", async () => {
-    const { createPlaidClient } = await import("../plaid.js");
+    const { createPlaidClient } = await import("../src/plaid.js");
     const client = createPlaidClient({ env: "sandbox", clientId: "id", secret: "secret" });
     assert.equal(client._options.timeoutInSeconds, 60);
 });

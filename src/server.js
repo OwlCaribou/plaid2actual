@@ -8,7 +8,7 @@ import { createUserKeys, unlockUserKeys, SecretError } from "./secrets.js";
 import { createSessions, createThrottle } from "./auth.js";
 import { UserError } from "./service.js";
 
-const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 const MIN_PASSWORD = 10;
 const LOGIN_THROTTLE_KEY = "login";
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, linkLanguage } from "../helpers.js";
+import { mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, linkLanguage } from "../src/helpers.js";
 
 test("mappingsByItem groups mapped Actual accounts by bank login and skips unlinked accounts", () => {
     const groups = mappingsByItem({
@@ -76,7 +76,7 @@ for (const [input, expected] of [
 }
 
 test("findDuplicateItem refuses anything that may be an already linked login", async () => {
-    const { findDuplicateItem } = await import("../helpers.js");
+    const { findDuplicateItem } = await import("../src/helpers.js");
     const state = {
         items: { a: { institutionId: "ins_1", accountsFetched: true }, b: { institutionId: "ins_2", accountsFetched: false } },
         accounts: {

@@ -13,11 +13,12 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
-COPY package.json *.js ./
+COPY package.json ./
+COPY src ./src
 COPY public ./public
 RUN mkdir -p /config
 
 VOLUME /config
 # Web UI
 EXPOSE 3000
-CMD ["node", "/app/index.js"]
+CMD ["node", "/app/src/index.js"]

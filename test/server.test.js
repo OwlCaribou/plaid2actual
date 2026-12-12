@@ -5,12 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import * as actual from "@actual-app/api";
 import { PlaidError } from "plaid";
-import { openDb } from "../db.js";
+import { openDb } from "../src/db.js";
 import crypto from "node:crypto";
-import { createCipher, createKeyring } from "../secrets.js";
-import { createService } from "../service.js";
-import { buildApp } from "../server.js";
-import { ActualError } from "../actual.js";
+import { createCipher, createKeyring } from "../src/secrets.js";
+import { createService } from "../src/service.js";
+import { buildApp } from "../src/server.js";
+import { ActualError } from "../src/actual.js";
 
 const PLAID_SECRET = "plaid-secret-value-123";
 const ACTUAL_API_KEY = "actual-api-key-value-456";

@@ -6,17 +6,17 @@ Guidance for AI coding agents working in this repository.
 
 plaid2actual imports bank transactions from Plaid into Actual Budget. It targets Plaid's Trial plan (10 production Items), but works with any plan. It is a web app (one password-protected account) that also runs scheduled imports.
 
-- `index.js`: entry point. Wires everything together, serves on port 3000 and starts the scheduler.
-- `server.js`: Fastify app (`buildApp`): the JSON API under `/api`, sessions and the static UI in `public/`.
-- `auth.js`: signed-cookie sessions and login throttling.
-- `service.js`: everything a signed-in user can do (settings, link/relink/unlink, mappings, import, balance check). Reads and writes the db.
-- `scheduler.js`: runs each user's import every `sync.intervalMinutes`.
-- `db.js`: the database: one JSON file (`/config/db.json`), serialized atomic writes.
-- `secrets.js`: AES-GCM encryption of stored secrets with a per-user data key, wrapped with a key derived from the user's password (scrypt). The in-memory keyring holds unlocked keys.
-- `plaid.js`: Plaid client per user and the `/transactions/sync` loop.
-- `actual.js`: the Actual runner (global queue) and Plaid → Actual transaction mapping/reconciliation.
-- `helpers.js`: pure helpers.
-- `config.js`: config dir and port.
+- `src/index.js`: entry point. Wires everything together, serves on port 3000 and starts the scheduler.
+- `src/server.js`: Fastify app (`buildApp`): the JSON API under `/api`, sessions and the static UI in `public/`.
+- `src/auth.js`: signed-cookie sessions and login throttling.
+- `src/service.js`: everything a signed-in user can do (settings, link/relink/unlink, mappings, import, balance check). Reads and writes the db.
+- `src/scheduler.js`: runs each user's import every `sync.intervalMinutes`.
+- `src/db.js`: the database: one JSON file (`/config/db.json`), serialized atomic writes.
+- `src/secrets.js`: AES-GCM encryption of stored secrets with a per-user data key, wrapped with a key derived from the user's password (scrypt). The in-memory keyring holds unlocked keys.
+- `src/plaid.js`: Plaid client per user and the `/transactions/sync` loop.
+- `src/actual.js`: the Actual runner (global queue) and Plaid → Actual transaction mapping/reconciliation.
+- `src/helpers.js`: pure helpers.
+- `src/config.js`: config dir and port.
 - `public/`: the web UI. No build step: `index.html`, `app.js` (session check, sidebar, hash router), `lib/` (DOM helper, API client, formatting, shared UI, Plaid Link) and one module per page in `views/`.
 - `test/`: `node:test` suite.
 - `Dockerfile` / `docker-compose.yml`: container image and example deployment.
@@ -36,7 +36,7 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 - Every new access token permanently counts against the Trial plan's Item limit, and `/item/remove` does not give it back. Never add flows that create Items when an existing one could be reused. Re-authentication goes through Link update mode.
 - Usage is tracked per user and environment in `itemsCreated` (recorded the moment a public token is exchanged) and compared to the user's connection limit (`-1` = unlimited). Never remove ids from `itemsCreated`, including on unlink.
 - Unlinking must keep requiring `confirmNoRefund: true` (server-side), because it doesn't free up a connection.
-- New bank logins are checked for duplicates before the public token is exchanged (exchanging is what uses a connection): `findDuplicateItem` in `helpers.js`, called from the serialized `exchangePublicToken` in `service.js`. When a duplicate can't be ruled out, refuse. Never relax this, skip it, or exchange first and check later; keep the `never linking the same bank login twice` tests passing and extend them for new cases.
+- New bank logins are checked for duplicates before the public token is exchanged (exchanging is what uses a connection): `findDuplicateItem` in `src/helpers.js`, called from the serialized `exchangePublicToken` in `src/service.js`. When a duplicate can't be ruled out, refuse. Never relax this, skip it, or exchange first and check later; keep the `never linking the same bank login twice` tests passing and extend them for new cases.
 - Users always get Plaid Production: there is no environment setting or UI for Sandbox. Tests use Sandbox through `createService({ plaidEnv: "sandbox" })`, and local test setups through `PLAID2ACTUAL_TEST_PLAID_ENV=sandbox` (set only in `docker-compose.test.yml`; deliberately not in the README or `docker-compose.yml`). In that mode the UI shows a test-mode banner on every page. Never expose either option to users.
 - Don't call per-request billed endpoints (`/accounts/balance/get`, `/transactions/refresh`) implicitly.
 - Never log access tokens, secrets or full Plaid error objects (their request config includes the secret). Use `describeError`.
@@ -44,8 +44,8 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 ### Security
 
 - plaid2actual connects to Actual with an API key (`sessionToken`), never the server password. Don't add a password sign-in.
-- All Actual API use goes through the runner in `actual.js` (`withBudget` / `listBudgets`). `@actual-app/api` is a process-wide singleton, so never call it directly from request handlers.
-- Secrets (Plaid secret, bank access tokens, Actual API key and end-to-end encryption password) are stored only via the user's cipher (`keyFor(userId)` in `service.js`) and are write-only in the API: return `hasX: true`, never the value.
+- All Actual API use goes through the runner in `src/actual.js` (`withBudget` / `listBudgets`). `@actual-app/api` is a process-wide singleton, so never call it directly from request handlers.
+- Secrets (Plaid secret, bank access tokens, Actual API key and end-to-end encryption password) are stored only via the user's cipher (`keyFor(userId)` in `src/service.js`) and are write-only in the API: return `hasX: true`, never the value.
 - The password is the only key to stored secrets. Never store the password, a hash of it, or an unwrapped data key on disk, and never add a server-wide key that could decrypt them. After a restart, keys are locked until login; code that needs secrets must handle the locked state (423).
 - The Actual runner deletes Actual's local data (budget copy, server token, budget keys) after every session and at startup. Keep it that way: it would otherwise be readable without the password.
 - Session cookies are signed with a random per-process key, so a restart logs everyone out (which is what unlocks the keys again).

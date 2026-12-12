@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { createCipher, createUserKeys, unlockUserKeys, createKeyring, SecretError } from "../secrets.js";
+import { createCipher, createUserKeys, unlockUserKeys, createKeyring, SecretError } from "../src/secrets.js";
 
 const key = () => crypto.randomBytes(32);
 

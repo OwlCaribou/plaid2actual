@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createScheduler } from "../scheduler.js";
-import { withDefaults, isReadyToSync } from "../service.js";
+import { createScheduler } from "../src/scheduler.js";
+import { withDefaults, isReadyToSync } from "../src/service.js";
 
 const T0 = Date.parse("2025-07-01T12:00:00Z");
 const MIN = 60_000;

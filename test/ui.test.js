@@ -5,10 +5,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { openDb } from "../db.js";
-import { createKeyring } from "../secrets.js";
-import { createService } from "../service.js";
-import { buildApp } from "../server.js";
+import { openDb } from "../src/db.js";
+import { createKeyring } from "../src/secrets.js";
+import { createService } from "../src/service.js";
+import { buildApp } from "../src/server.js";
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
