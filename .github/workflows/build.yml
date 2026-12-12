@@ -59,6 +59,7 @@ jobs:
 
       # Build the image for this runner and start it before anything is published: a Dockerfile problem (a file
       # that isn't copied, a wrong entry point) passes every test, because the tests don't run the container.
+      # Only the amd64 image is started: the arm64 one is built under emulation below and isn't run here.
       - name: Build the image for a smoke test
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -66,22 +67,29 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: plaid2actual:smoke
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Its own cache scope, so this amd64-only cache doesn't replace the multi-arch one used below.
+          cache-from: type=gha,scope=smoke
+          cache-to: type=gha,scope=smoke,mode=max
 
       - name: Smoke test the image
         run: |
+          fail() { echo "::error::$1"; docker logs p2a-smoke; exit 1; }
           mkdir -p "$RUNNER_TEMP/p2a-config"
-          docker run -d --name p2a-smoke -p 3000:3000 -v "$RUNNER_TEMP/p2a-config:/config" plaid2actual:smoke
-          for i in $(seq 1 30); do
-            curl -sf -o /dev/null http://127.0.0.1:3000/api/session && break
+          # A fast health check, so the image's own HEALTHCHECK is tested too (it is every 30 s by default).
+          docker run -d --name p2a-smoke -p 3000:3000 -v "$RUNNER_TEMP/p2a-config:/config" \
+            --health-interval 2s --health-start-period 1s --health-retries 5 plaid2actual:smoke
+          for i in $(seq 1 45); do
+            [ "$(docker inspect -f '{{.State.Running}}' p2a-smoke)" = "true" ] || fail "The container stopped."
+            health=$(docker inspect -f '{{.State.Health.Status}}' p2a-smoke)
+            [ "$health" = "healthy" ] && break
+            [ "$health" = "unhealthy" ] && fail "The container reports itself unhealthy."
             sleep 2
           done
-          session=$(curl -sf http://127.0.0.1:3000/api/session) || { echo "::error::The container didn't answer."; docker logs p2a-smoke; exit 1; }
-          echo "$session" | grep -q '"setupRequired":true' || { echo "::error::Unexpected session answer."; docker logs p2a-smoke; exit 1; }
-          curl -sf http://127.0.0.1:3000/ | grep -q '<title>plaid2actual</title>' || { echo "::error::The web page isn't served."; docker logs p2a-smoke; exit 1; }
-          curl -sf -o /dev/null http://127.0.0.1:3000/app.js || { echo "::error::The page's scripts aren't served."; docker logs p2a-smoke; exit 1; }
-          echo "The image starts and serves the app."
+          [ "$health" = "healthy" ] || fail "The container didn't become healthy."
+          curl -sf http://127.0.0.1:3000/api/session | grep -q '"setupRequired":true' || fail "Unexpected session answer."
+          curl -sf http://127.0.0.1:3000/ | grep -q '<title>plaid2actual</title>' || fail "The web page isn't served."
+          curl -sf -o /dev/null http://127.0.0.1:3000/app.js || fail "The page's scripts aren't served."
+          echo "The image starts, is healthy and serves the app."
 
       - name: Stop the smoke test container
         if: always()
