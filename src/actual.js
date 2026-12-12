@@ -130,69 +130,8 @@ export async function getBalance(actualInstance, accountId) {
 // Plaid → Actual transaction mapping
 // ---------------------------------------------------------------------------
 
-/** ABN AMRO packs payee/description into one SEPA string; pull out the useful parts. */
-/**
- * ABN AMRO packs payee and description into one SEPA string. Any description that doesn't have the expected
- * layout falls back to the raw text, so one odd transaction can never stop a bank's imports.
- */
-function parseAbnAmroDescription(description) {
-    try {
-        const parsed = parseAbnAmroParts(description);
-        if (parsed.payee) return parsed;
-    } catch {
-        // Unexpected layout: use the raw description.
-    }
-    return { payee: description, notes: description };
-}
-
-function parseAbnAmroParts(description) {
-    let notes = description;
-    let payee = description;
-
-    if (description.includes("TRTP")) {
-        const parts = description.split("/");
-        if (parts[2].includes("iDEAL") || parts[2].includes("SEPA OVERBOEKING")) {
-            payee = parts[8].trim();
-            notes = parts[10].trim();
-        } else if (parts[2].includes("SEPA Incasso")) {
-            payee = parts[6].trim();
-            notes = parts[10].trim();
-        }
-    } else if (description.includes("SEPA iDEAL")) {
-        const parts = description.split("Naam:");
-        payee = parts[1].split("Omschrijving:")[0].trim();
-        notes = parts[1].split("Omschrijving:")[1].split("Kenmerk:")[0].trim();
-    } else if (description.includes("BEA")) {
-        const parts = description.split(",");
-        payee = parts[1].replace(" Apple Pay", "").replace("Betaalpas", "").replace("PAS544", "").trim();
-    } else if (description.includes("SEPA Incasso")) {
-        const parts = description.split("Naam:");
-        payee = parts[1].includes("Machtiging:")
-            ? parts[1].split("Machtiging:")[0].trim()
-            : parts[1].split("Omschrijving:")[0].trim();
-        notes = parts[1].split("Omschrijving:")[1].split("IBAN:")[0].trim();
-    } else if (description.includes("SEPA Overboeking")) {
-        const parts = description.split("Naam:");
-        if (parts.length > 1) {
-            if (parts[1].includes("Omschrijving:")) {
-                payee = parts[1].split("Omschrijving:")[0].trim();
-                notes = parts[1].includes("Kenmerk:")
-                    ? parts[1].split("Omschrijving:")[1].split("Kenmerk:")[0].trim()
-                    : parts[1].split("Omschrijving:")[1].trim();
-            } else {
-                payee = parts[1].trim();
-                notes = "";
-            }
-        } else {
-            payee = parts[0];
-            notes = "";
-        }
-    }
-    return { payee, notes };
-}
-
 /** Map a Plaid transaction to an Actual import entity. */
-export function mapTransaction(accountId, bankName, t) {
+export function mapTransaction(accountId, t) {
     // Plaid: positive = money leaving the account. Actual: negative = outflow, in integer cents.
     const amount = actual.utils.amountToInteger(-t.amount);
     const base = {
@@ -202,11 +141,6 @@ export function mapTransaction(accountId, bankName, t) {
         imported_id: t.transaction_id,
         cleared: !t.pending,
     };
-
-    if (bankName === "ABN AMRO") {
-        const { payee, notes } = parseAbnAmroDescription(t.name || "");
-        return { ...base, payee_name: payee, imported_payee: payee, notes };
-    }
 
     const payee = t.merchant_name || t.name;
     return { ...base, payee_name: payee, imported_payee: t.name || payee };
@@ -252,7 +186,7 @@ async function findByImportedIds(actualInstance, accountId, importedIds) {
  * @param {{added: any[], modified: any[], removed: {transaction_id: string}[]}} changes already filtered to this account
  * @param {{since?: string, dryRun?: boolean}} opts `since` (yyyy-MM-dd) skips *new* transactions dated before it
  */
-export async function applyPlaidChanges(actualInstance, accountId, bankName, changes, opts = {}) {
+export async function applyPlaidChanges(actualInstance, accountId, changes, opts = {}) {
     const { since, dryRun } = opts;
     const stats = { added: 0, updated: 0, removed: 0, skippedBeforeSince: 0, skippedReconciled: 0 };
 
@@ -274,7 +208,7 @@ export async function applyPlaidChanges(actualInstance, accountId, bankName, cha
         } else if (since && t.date < since) {
             stats.skippedBeforeSince++;
         } else {
-            toImport.push(mapTransaction(accountId, bankName, t));
+            toImport.push(mapTransaction(accountId, t));
         }
     }
 
@@ -283,7 +217,7 @@ export async function applyPlaidChanges(actualInstance, accountId, bankName, cha
         if (row) {
             updates.push([row, t]);
         } else if (!since || t.date >= since) {
-            toImport.push(mapTransaction(accountId, bankName, t));
+            toImport.push(mapTransaction(accountId, t));
         }
     }
 
@@ -296,7 +230,7 @@ export async function applyPlaidChanges(actualInstance, accountId, bankName, cha
     }
 
     for (const [row, t] of updates) {
-        const mapped = mapTransaction(accountId, bankName, t);
+        const mapped = mapTransaction(accountId, t);
         if (row.reconciled) {
             // Reconciled (locked) in Actual: never change its amount, date or cleared state. Only follow a
             // pending → posted id change, so the bank's later updates still find it.

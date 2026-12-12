@@ -722,7 +722,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                             }
                             const name = target.name;
                             try {
-                                const result = await applyPlaidChanges(api, actualId, state.items[itemId].bank, changesForAccount(updates, plaidAccountId), { since: sinceFor(actualId) });
+                                const result = await applyPlaidChanges(api, actualId, changesForAccount(updates, plaidAccountId), { since: sinceFor(actualId) });
                                 run.accounts.push({ actualAccountId: actualId, name, added: result.added, updated: result.updated, removed: result.removed, skipped: result.skippedBeforeSince, skippedReconciled: result.skippedReconciled });
                                 for (const err of result.errors) run.errors.push(`${name}: ${err.message}`);
                                 // Don't advance past transactions Actual rejected; re-importing is safe (deduped by id).

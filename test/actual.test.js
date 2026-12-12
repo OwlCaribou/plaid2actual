@@ -23,13 +23,13 @@ const changes = ({ added = [], modified = [], removed = [] }) => ({ added, modif
 // --- mapTransaction (pure) --------------------------------------------------
 
 test("mapTransaction converts Plaid amounts to Actual's signed integer cents", () => {
-    assert.equal(mapTransaction("a", "Bank", T("t", "2025-01-01", 12.34)).amount, -1234);
-    assert.equal(mapTransaction("a", "Bank", T("t", "2025-01-01", -1000)).amount, 100000);
-    assert.equal(mapTransaction("a", "Bank", T("t", "2025-01-01", 0.1 + 0.2)).amount, -30);
+    assert.equal(mapTransaction("a", T("t", "2025-01-01", 12.34)).amount, -1234);
+    assert.equal(mapTransaction("a", T("t", "2025-01-01", -1000)).amount, 100000);
+    assert.equal(mapTransaction("a", T("t", "2025-01-01", 0.1 + 0.2)).amount, -30);
 });
 
 test("mapTransaction uses the merchant name as payee and keeps the raw name as imported payee", () => {
-    const m = mapTransaction("acct", "Bank", T("t1", "2025-01-02", 5, { pending: true }));
+    const m = mapTransaction("acct", T("t1", "2025-01-02", 5, { pending: true }));
     assert.deepEqual(m, {
         account: "acct",
         date: "2025-01-02",
@@ -39,14 +39,7 @@ test("mapTransaction uses the merchant name as payee and keeps the raw name as i
         payee_name: "Merchant t1",
         imported_payee: "RAW t1",
     });
-    assert.equal(mapTransaction("acct", "Bank", T("t2", "2025-01-02", 5, { merchant_name: null })).payee_name, "RAW t2");
-});
-
-test("mapTransaction parses ABN AMRO SEPA descriptions", () => {
-    const name = "SEPA Overboeking IBAN: NL00ABNA0123456789 BIC: ABNANL2A Naam: J Jansen Omschrijving: Rent May Kenmerk: 123";
-    const m = mapTransaction("acct", "ABN AMRO", T("t", "2025-01-01", 900, { name }));
-    assert.equal(m.payee_name, "J Jansen");
-    assert.equal(m.notes, "Rent May");
+    assert.equal(mapTransaction("acct", T("t2", "2025-01-02", 5, { merchant_name: null })).payee_name, "RAW t2");
 });
 
 test("budgetChoices lists each server budget once, by name", () => {
@@ -93,7 +86,7 @@ after(async () => {
 });
 
 test("imports new transactions, honouring --since", async () => {
-    const result = await applyPlaidChanges(actual, acct, "Bank", changes({
+    const result = await applyPlaidChanges(actual, acct, changes({
         added: [T("t1", "2025-06-01", 12.34), T("t2", "2025-06-02", -1000), T("old", "2024-01-01", 1)],
     }), { since: "2025-01-01" });
 
@@ -103,19 +96,19 @@ test("imports new transactions, honouring --since", async () => {
 });
 
 test("re-importing the same transaction doesn't duplicate it", async () => {
-    const result = await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("t1", "2025-06-01", 12.34)] }));
+    const result = await applyPlaidChanges(actual, acct, changes({ added: [T("t1", "2025-06-01", 12.34)] }));
     assert.equal(result.added, 0);
     assert.equal((await all()).filter((t) => t.imported_id === "t1").length, 1);
 });
 
 test("pending → posted updates the existing transaction and keeps the user's category", async () => {
-    await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("p3", "2025-06-03", 5.5, { pending: true })] }));
+    await applyPlaidChanges(actual, acct, changes({ added: [T("p3", "2025-06-03", 5.5, { pending: true })] }));
     const pending = await byImportedId("p3");
     assert.equal(pending.cleared, false);
     await actual.updateTransaction(pending.id, { category });
 
     // Plaid sends the posted transaction (new id, final amount incl. tip) and removes the pending one.
-    const result = await applyPlaidChanges(actual, acct, "Bank", changes({
+    const result = await applyPlaidChanges(actual, acct, changes({
         added: [T("t3", "2025-06-04", 6.6, { pending_transaction_id: "p3" })],
         removed: [{ transaction_id: "p3", account_id: "pa1" }],
     }));
@@ -132,7 +125,7 @@ test("pending → posted updates the existing transaction and keeps the user's c
 
 test("modified transactions are updated in place", async () => {
     const before = await byImportedId("t1");
-    const result = await applyPlaidChanges(actual, acct, "Bank", changes({ modified: [T("t1", "2025-06-05", 13)] }));
+    const result = await applyPlaidChanges(actual, acct, changes({ modified: [T("t1", "2025-06-05", 13)] }));
     const after = await byImportedId("t1");
     assert.equal(after.id, before.id);
     assert.equal(after.amount, -1300);
@@ -141,12 +134,12 @@ test("modified transactions are updated in place", async () => {
 });
 
 test("a modified transaction we never imported is imported", async () => {
-    await applyPlaidChanges(actual, acct, "Bank", changes({ modified: [T("t4", "2025-06-06", 1)] }));
+    await applyPlaidChanges(actual, acct, changes({ modified: [T("t4", "2025-06-06", 1)] }));
     assert.equal((await byImportedId("t4")).amount, -100);
 });
 
 test("removed transactions are deleted; unknown removals are ignored", async () => {
-    const result = await applyPlaidChanges(actual, acct, "Bank", changes({
+    const result = await applyPlaidChanges(actual, acct, changes({
         removed: [{ transaction_id: "t2", account_id: "pa1" }, { transaction_id: "never-seen", account_id: "pa1" }],
     }));
     assert.equal(result.removed, 1);
@@ -154,19 +147,11 @@ test("removed transactions are deleted; unknown removals are ignored", async () 
     assert.deepEqual((await all()).map((t) => t.imported_id), ["t1", "t3", "t4"]);
 });
 
-for (const name of ["BEAUTYWORLD AMSTERDAM", "/TRTP/odd", "SEPA iDEAL without fields", "SEPA Incasso", "SEPA Overboeking Naam:"]) {
-    test(`an unusual ABN AMRO description (${JSON.stringify(name)}) falls back to the raw text`, () => {
-        const m = mapTransaction("acct", "ABN AMRO", T("abn", "2025-01-01", 1, { name }));
-        assert.ok(m.payee_name, "has a payee");
-        assert.equal(typeof m.notes, "string");
-    });
-}
-
 test("imports never change or delete a transaction the user reconciled", async () => {
-    await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("rec-1", "2025-07-01", 10), T("rec-2", "2025-07-02", 20)] }));
+    await applyPlaidChanges(actual, acct, changes({ added: [T("rec-1", "2025-07-01", 10), T("rec-2", "2025-07-02", 20)] }));
     for (const id of ["rec-1", "rec-2"]) await actual.updateTransaction((await byImportedId(id)).id, { reconciled: true, cleared: true });
 
-    const result = await applyPlaidChanges(actual, acct, "Bank", changes({
+    const result = await applyPlaidChanges(actual, acct, changes({
         modified: [T("rec-1", "2025-07-05", 99)],
         removed: [{ transaction_id: "rec-2", account_id: "pa1" }],
     }));
@@ -180,10 +165,10 @@ test("imports never change or delete a transaction the user reconciled", async (
 });
 
 test("a reconciled pending transaction still follows its posted id, without other changes", async () => {
-    await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("rp-pend", "2025-07-10", 5, { pending: true })] }));
+    await applyPlaidChanges(actual, acct, changes({ added: [T("rp-pend", "2025-07-10", 5, { pending: true })] }));
     const pending = await byImportedId("rp-pend");
     await actual.updateTransaction(pending.id, { reconciled: true });
-    await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("rp-post", "2025-07-11", 6, { pending_transaction_id: "rp-pend" })] }));
+    await applyPlaidChanges(actual, acct, changes({ added: [T("rp-post", "2025-07-11", 6, { pending_transaction_id: "rp-pend" })] }));
     const posted = await byImportedId("rp-post");
     assert.equal(posted.id, pending.id);
     assert.equal(posted.amount, -500, "amount unchanged");
@@ -204,29 +189,9 @@ test("import errors name the transaction instead of only its bank id", () => {
     ]) assert.equal(describeImportError(message, txs), expected);
 });
 
-test("ABN AMRO descriptions: each layout gives a payee and notes, and odd ones keep the raw text", () => {
-    const cases = [
-        ["TRTP iDEAL", "/TRTP/iDEAL/IBAN/NL00ABNA0123456789/BIC/ABNANL2A/NAME/Shop BV/REMI/Order 5/EREF/x", "Shop BV", "Order 5"],
-        ["TRTP direct debit", "/TRTP/SEPA Incasso algemeen doorlopend/CSID/NL01/NAME/Energy Co/MARF/m1/REMI/Bill 7/IBAN/NL02", "Energy Co", "Bill 7"],
-        ["SEPA iDEAL", "SEPA iDEAL IBAN: NL00 BIC: ABNANL2A Naam: Webshop Omschrijving: Order 9 Kenmerk: 1", "Webshop", "Order 9"],
-        ["card payment", "BEA NR:AB12 Jumbo 1234,Betaalpas Jumbo Utrecht PAS544 Apple Pay", "Jumbo Utrecht", "BEA NR:AB12 Jumbo 1234,Betaalpas Jumbo Utrecht PAS544 Apple Pay"],
-        ["direct debit with a mandate", "SEPA Incasso algemeen doorlopend Incassant: NL1 Naam: Energy Co Machtiging: 77 Omschrijving: Bill 7 IBAN: NL2", "Energy Co", "Bill 7"],
-        ["direct debit without a mandate", "SEPA Incasso algemeen doorlopend Naam: Energy Co Omschrijving: Bill 7 IBAN: NL2", "Energy Co", "Bill 7"],
-        ["transfer, name only", "SEPA Overboeking IBAN: NL00 Naam: J Jansen", "J Jansen", ""],
-        ["transfer, no reference number", "SEPA Overboeking IBAN: NL00 Naam: J Jansen Omschrijving: Rent", "J Jansen", "Rent"],
-        ["transfer without a name", "SEPA Overboeking something", "SEPA Overboeking something", ""],
-        ["a layout we don't know", "TRTP weird", "TRTP weird", "TRTP weird"],
-        ["a payee that parses to nothing", "BEA NR:AB12,Betaalpas PAS544", "BEA NR:AB12,Betaalpas PAS544", "BEA NR:AB12,Betaalpas PAS544"],
-    ];
-    for (const [label, name, payee, notes] of cases) {
-        const m = mapTransaction("acct", "ABN AMRO", T("t", "2025-01-01", 9, { name }));
-        assert.deepEqual([m.payee_name, m.notes], [payee, notes], label);
-    }
-});
-
 test("a dry run counts what would happen without touching Actual", async () => {
     const before = (await all()).length;
-    const result = await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("dry-1", "2025-06-20", 5), T("dry-2", "2025-06-21", 6)] }), { dryRun: true });
+    const result = await applyPlaidChanges(actual, acct, changes({ added: [T("dry-1", "2025-06-20", 5), T("dry-2", "2025-06-21", 6)] }), { dryRun: true });
     assert.deepEqual([result.added, result.updated, result.removed, result.errors], [2, 0, 0, []]);
     assert.equal((await all()).length, before);
 });
