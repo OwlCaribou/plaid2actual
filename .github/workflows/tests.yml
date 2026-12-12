@@ -17,6 +17,9 @@ on:
       - 'package-lock.json'
       - 'public/**'
       - 'Dockerfile'
+      - '.dockerignore'
+      - 'LICENSE'
+      - 'NOTICE'
       - '.github/workflows/tests.yml'
 
 jobs:
