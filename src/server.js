@@ -92,6 +92,14 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         return { setupRequired: all.length === 0, locked, user: user ? publicUser(user) : null };
     });
 
+    // For an uptime monitor (e.g. Uptime Kuma): 200 while imports can run, 503 while they're waiting for a login after
+    // a restart. It reveals nothing but that, and the monitor sees "down" on its own when the app is unreachable.
+    app.get("/api/health", async (request, reply) => {
+        const owner = users()[0];
+        const locked = Boolean(owner) && !keys.has(owner.id) && service.isReadyToSync(owner.id);
+        return reply.code(locked ? 503 : 200).send({ status: locked ? "locked" : "ok" });
+    });
+
     /** First visit: choose the password for the one and only account. There is no password reset. */
     app.post("/api/setup", async (request, reply) => {
         const password = String(request.body?.password ?? "");
