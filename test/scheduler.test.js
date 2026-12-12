@@ -129,3 +129,9 @@ test("users whose credentials are locked (after a restart) are skipped, with one
     locked.delete("u");
     assert.deepEqual(scheduler.dueUsers(), ["u"]);
 });
+
+test("an Actual setup that only has the old server password isn't ready, and the password is dropped", () => {
+    const user = withDefaults({ ...readyUser(), actual: { serverUrl: "http://a", password: "old-secret", budgetId: "g1" } });
+    assert.equal(isReadyToSync(user), false);
+    assert.equal("password" in user.actual, false);
+});
