@@ -13,6 +13,6 @@ services:
     # secrets:
     #   - unlock_key
 
-# secrets:
-#   unlock_key:
-#     file: ./secrets/unlock_key
+#  secrets:
+#    unlock_key:
+#      file: ./secrets/unlock_key
