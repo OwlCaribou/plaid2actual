@@ -13,7 +13,7 @@ import { buildApp } from "../server.js";
 import { ActualError } from "../actual.js";
 
 const PLAID_SECRET = "plaid-secret-value-123";
-const ACTUAL_PASSWORD = "actual-password-value-456";
+const ACTUAL_API_KEY = "actual-api-key-value-456";
 const ACCESS_TOKEN = "access-sandbox-token-789";
 
 // --- A real, throwaway Actual budget, used through a fake runner --------------------------------
@@ -187,7 +187,7 @@ async function configure(ctx) {
     await signUp(ctx);
     let r = await ctx.call("PUT", "/api/settings/plaid", { clientId: "client-1", secret: PLAID_SECRET, countryCodes: "US, CA" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006/", password: ACTUAL_PASSWORD });
+    r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006/", apiKey: ACTUAL_API_KEY });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     r = await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -367,26 +367,28 @@ describe("settings", () => {
         assert.equal((await ctx.call("GET", "/api/status")).body.testMode, false);
     });
 
-    test("Actual settings: validated, passwords write-only, and a new server clears the budget", async () => {
+    test("Actual settings: validated, secrets write-only, and a new server clears the budget", async () => {
         const ctx = await makeApp();
         await signUp(ctx);
-        assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "ftp://x", password: "p" })).status, 400);
+        assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "ftp://x", apiKey: "p" })).status, 400);
         assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006" })).status, 400);
+        // The Actual server password is not a way in anymore.
+        assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", password: "server-password" })).status, 400);
 
-        let r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006/", password: ACTUAL_PASSWORD, encryptionPassword: "e2e-secret" });
-        assert.deepEqual(r.body, { serverUrl: "http://actual:5006", hasPassword: true, hasEncryptionPassword: true, budgetId: "", budgetName: "" });
-        assert.ok(!ctx.raw().includes(ACTUAL_PASSWORD) && !ctx.raw().includes("e2e-secret"));
+        let r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006/", apiKey: ACTUAL_API_KEY, encryptionPassword: "e2e-secret" });
+        assert.deepEqual(r.body, { serverUrl: "http://actual:5006", hasApiKey: true, hasEncryptionPassword: true, budgetId: "", budgetName: "" });
+        assert.ok(!ctx.raw().includes(ACTUAL_API_KEY) && !ctx.raw().includes("e2e-secret"));
 
         assert.deepEqual((await ctx.call("GET", "/api/actual/budgets")).body, [{ name: "Test budget", value: "g1" }]);
-        assert.deepEqual(runnerCalls.at(-1).creds, { serverUrl: "http://actual:5006", password: ACTUAL_PASSWORD, encryptionPassword: "e2e-secret", budgetId: "" });
+        assert.deepEqual(runnerCalls.at(-1).creds, { serverUrl: "http://actual:5006", apiKey: ACTUAL_API_KEY, encryptionPassword: "e2e-secret", budgetId: "" });
 
         assert.equal((await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "nope" })).status, 400);
         r = await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" });
         assert.equal(r.body.budgetName, "Test budget");
 
-        // Same server, no password: keeps password and budget; encryption password can be cleared.
+        // Same server, no key: keeps the key and budget; encryption password can be cleared.
         r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", clearEncryptionPassword: true });
-        assert.deepEqual(r.body, { serverUrl: "http://actual:5006", hasPassword: true, hasEncryptionPassword: false, budgetId: "g1", budgetName: "Test budget" });
+        assert.deepEqual(r.body, { serverUrl: "http://actual:5006", hasApiKey: true, hasEncryptionPassword: false, budgetId: "g1", budgetName: "Test budget" });
 
         r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006" });
         assert.equal(r.body.budgetId, "");
@@ -395,7 +397,7 @@ describe("settings", () => {
     test("Actual connection problems come back as readable errors", async () => {
         const ctx = await makeApp();
         await signUp(ctx);
-        await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", password: "p" });
+        await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", apiKey: "p" });
         actualFails = true;
         try {
             const r = await ctx.call("GET", "/api/actual/budgets");
@@ -608,7 +610,7 @@ describe("import", () => {
         assert.match((await ctx.call("POST", "/api/import", {})).body.error, /Plaid settings/);
         await ctx.call("PUT", "/api/settings/plaid", { clientId: "c", secret: "s" });
         assert.match((await ctx.call("POST", "/api/import", {})).body.error, /Actual settings/);
-        await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", password: "p" });
+        await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", apiKey: "p" });
         assert.match((await ctx.call("POST", "/api/import", {})).body.error, /budget/);
         await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" });
         assert.match((await ctx.call("POST", "/api/import", {})).body.error, /Map at least one account/);
@@ -816,7 +818,7 @@ describe("password-protected credentials", () => {
         await configure(ctx);
         await linkBank(ctx);
         const raw = ctx.raw();
-        for (const secret of [PLAID_SECRET, ACTUAL_PASSWORD, ACCESS_TOKEN, "correct horse battery"]) {
+        for (const secret of [PLAID_SECRET, ACTUAL_API_KEY, ACCESS_TOKEN, "correct horse battery"]) {
             assert.ok(!raw.includes(secret), secret);
         }
     });

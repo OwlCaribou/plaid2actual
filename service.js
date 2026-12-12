@@ -27,7 +27,7 @@ export const DEFAULT_SYNC_INTERVAL = 360;
 /** Fill in defaults for a user's record in the database (mutates and returns it). */
 export function withDefaults(user = {}) {
     user.plaid = { clientId: "", secret: "", countryCodes: ["US"], itemLimit: 10, redirectUri: "", ...user.plaid };
-    user.actual = { serverUrl: "", password: "", encryptionPassword: "", budgetId: "", budgetName: "", ...user.actual };
+    user.actual = { serverUrl: "", apiKey: "", encryptionPassword: "", budgetId: "", budgetName: "", ...user.actual };
     user.sync = { intervalMinutes: DEFAULT_SYNC_INTERVAL, lastRunAt: null, ...user.sync };
     user.envs ??= {};
     user.runs ??= [];
@@ -64,7 +64,7 @@ function resetItem(item) {
 }
 
 export const isPlaidConfigured = (user) => Boolean(user.plaid.clientId && user.plaid.secret);
-export const isActualConfigured = (user) => Boolean(user.actual.serverUrl && user.actual.password && user.actual.budgetId);
+export const isActualConfigured = (user) => Boolean(user.actual.serverUrl && user.actual.apiKey && user.actual.budgetId);
 
 /** Ready for scheduled imports: both services configured and at least one account mapped. */
 export function isReadyToSync(user, plaidEnv = "production") {
@@ -144,11 +144,11 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     }
 
     function actualCreds(user, cipher, { needBudget = true } = {}) {
-        if (!user.actual.serverUrl || !user.actual.password) throw new UserError("Set up your Actual settings first.");
+        if (!user.actual.serverUrl || !user.actual.apiKey) throw new UserError("Set up your Actual settings first.");
         if (needBudget && !user.actual.budgetId) throw new UserError("Choose an Actual budget first.");
         return {
             serverUrl: user.actual.serverUrl,
-            password: cipher.decrypt(user.actual.password),
+            apiKey: cipher.decrypt(user.actual.apiKey),
             encryptionPassword: cipher.decrypt(user.actual.encryptionPassword),
             budgetId: user.actual.budgetId,
         };
@@ -211,7 +211,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const { actual: a } = readUser(userId);
         return {
             serverUrl: a.serverUrl,
-            hasPassword: Boolean(a.password),
+            hasApiKey: Boolean(a.apiKey),
             hasEncryptionPassword: Boolean(a.encryptionPassword),
             budgetId: a.budgetId,
             budgetName: a.budgetName,
@@ -224,8 +224,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         if (!isHttpUrl(serverUrl)) throw new UserError("Server URL must be an http:// or https:// address.");
 
         await updateUser(userId, (user) => {
-            const password = String(input.password ?? "");
-            if (!password && !user.actual.password) throw new UserError("Server password is required.");
+            const apiKey = String(input.apiKey ?? "").trim();
+            if (!apiKey && !user.actual.apiKey) throw new UserError("An Actual API key is required.");
             const encryptionPassword = String(input.encryptionPassword ?? "");
             const serverChanged = serverUrl !== user.actual.serverUrl;
             if (serverChanged && running.has(userId)) throw new UserError("An import is running. Change the server when it's finished.", 409);
@@ -233,7 +233,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             user.actual = {
                 serverUrl,
                 // Write-only: an empty field keeps the stored value.
-                password: password ? cipher.encrypt(password) : user.actual.password,
+                apiKey: apiKey ? cipher.encrypt(apiKey) : user.actual.apiKey,
                 encryptionPassword: input.clearEncryptionPassword
                     ? ""
                     : encryptionPassword ? cipher.encrypt(encryptionPassword) : user.actual.encryptionPassword,

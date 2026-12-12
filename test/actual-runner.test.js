@@ -41,7 +41,7 @@ function fakeApi({ initFails = false, downloadFails = false } = {}) {
 }
 
 const dataRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), "p2a-runner-"));
-const creds = { serverUrl: "http://actual:5006", password: "pw", encryptionPassword: "", budgetId: "g1" };
+const creds = { serverUrl: "http://actual:5006", apiKey: "key", encryptionPassword: "", budgetId: "g1" };
 
 test("withBudget opens the budget, runs the work, syncs and shuts down", async () => {
     const api = fakeApi();
@@ -52,6 +52,16 @@ test("withBudget opens the budget, runs the work, syncs and shuts down", async (
     assert.equal(api.calls[0][1].serverURL, "http://actual:5006");
     assert.match(api.calls[0][1].dataDir, /u1$/, "one cache folder per user");
     assert.deepEqual(api.calls[1], ["downloadBudget", "g1", undefined]);
+});
+
+test("the API key is the only credential sent to Actual", async () => {
+    const api = fakeApi();
+    const runner = createActualRunner({ dataRoot: dataRoot(), api });
+    await runner.withBudget("u1", creds, async () => {});
+    const init = api.calls[0][1];
+    assert.equal(init.sessionToken, "key");
+    assert.equal(init.password, undefined);
+    assert.equal(init.serverURL, "http://actual:5006");
 });
 
 test("the encryption password is passed when set", async () => {

@@ -9,7 +9,7 @@ const MIN = 60_000;
 /** A user record that is ready to sync (Plaid + Actual configured, one mapping). */
 const readyUser = (sync = {}) => ({
     plaid: { clientId: "c", secret: "enc" },
-    actual: { serverUrl: "http://a", password: "enc", budgetId: "g1" },
+    actual: { serverUrl: "http://a", apiKey: "enc", budgetId: "g1" },
     sync: { intervalMinutes: 60, lastRunAt: null, ...sync },
     envs: { production: { items: {}, accounts: {}, mappings: { a1: { plaidAccountId: "p1" } }, itemsCreated: [] } },
 });
@@ -52,7 +52,7 @@ test("a user is due again once their interval has passed", () => {
 
 for (const [name, user] of [
     ["no Plaid settings", { ...readyUser(), plaid: {} }],
-    ["no Actual budget", { ...readyUser(), actual: { serverUrl: "http://a", password: "enc" } }],
+    ["no Actual budget", { ...readyUser(), actual: { serverUrl: "http://a", apiKey: "enc" } }],
     ["no mappings", { ...readyUser(), envs: {} }],
 ]) {
     test(`users with ${name} are skipped`, () => {

@@ -56,7 +56,7 @@ function boot() {
     Object.assign(ctx, { keys, service, app, cookie: null });
 }
 
-/** Set the throwaway Actual server's password if it's brand new. */
+/** Set the throwaway Actual server's password if it's brand new (only the test setup uses it; the app is given a token). */
 async function bootstrapActualServer() {
     const base = env.ACTUAL_TEST_SERVER_URL.replace(/\/+$/, "");
     const needs = await (await fetch(`${base}/account/needs-bootstrap`)).json();
@@ -68,6 +68,22 @@ async function bootstrapActualServer() {
         });
         assert.equal(res.status, 200, "Actual server bootstrap");
     }
+}
+
+/**
+ * A session token for the throwaway server, which the app takes as its API key (the app passes it to Actual as
+ * the same `sessionToken`). Never printed.
+ */
+async function actualToken() {
+    const res = await fetch(`${env.ACTUAL_TEST_SERVER_URL.replace(/\/+$/, "")}/account/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: env.ACTUAL_TEST_PASSWORD }),
+    });
+    assert.equal(res.status, 200, "Actual server login");
+    const token = (await res.json()).data?.token;
+    assert.ok(token, "Actual session token");
+    return token;
 }
 
 /** Create a budget with two accounts on the Actual server. */
@@ -163,17 +179,17 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
     });
 
     test("Actual settings connect to the real server and pick the budget", async () => {
-        ok(await call("PUT", "/api/settings/actual", { serverUrl: env.ACTUAL_TEST_SERVER_URL, password: env.ACTUAL_TEST_PASSWORD }), "actual settings");
+        ok(await call("PUT", "/api/settings/actual", { serverUrl: env.ACTUAL_TEST_SERVER_URL, apiKey: await actualToken() }), "actual settings");
         const budgets = ok(await call("GET", "/api/actual/budgets"), "budgets");
         assert.ok(budgets.some((b) => b.value === ctx.budgetId), "our budget is listed");
         const s = ok(await call("PUT", "/api/settings/actual/budget", { budgetId: ctx.budgetId }), "select budget");
         assert.equal(s.budgetName, BUDGET_NAME);
 
-        const wrong = await call("PUT", "/api/settings/actual", { serverUrl: env.ACTUAL_TEST_SERVER_URL, password: "wrong actual password" });
-        ok(wrong, "save wrong password");
+        const wrong = await call("PUT", "/api/settings/actual", { serverUrl: env.ACTUAL_TEST_SERVER_URL, apiKey: "wrong actual api key" });
+        ok(wrong, "save wrong key");
         const r = await call("GET", "/api/actual/budgets");
         assert.equal(r.status, 502);
-        ok(await call("PUT", "/api/settings/actual", { serverUrl: env.ACTUAL_TEST_SERVER_URL, password: env.ACTUAL_TEST_PASSWORD }), "restore password");
+        ok(await call("PUT", "/api/settings/actual", { serverUrl: env.ACTUAL_TEST_SERVER_URL, apiKey: await actualToken() }), "restore key");
     });
 
     test("link a Sandbox bank and load its accounts", async () => {

@@ -15,7 +15,7 @@ export function budgetChoices(budgets) {
     return [...byGroup.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Raised for Actual server problems (unreachable, wrong password, budget not found). */
+/** Raised for Actual server problems (unreachable, wrong or revoked API key, budget not found). */
 export class ActualError extends Error {
     name = "ActualError";
 }
@@ -51,7 +51,8 @@ export function createActualRunner({ dataRoot, api = actual }) {
         try {
             await api.init({
                 serverURL: settings.serverUrl,
-                password: settings.password,
+                // An Actual API key: it's used as is and never signs in, so nothing is created on (or revoked from) the server.
+                sessionToken: settings.apiKey,
                 dataDir,
                 // Actual's API logs internal debug output by default; set DEBUG=1 to see it.
                 verbose: Boolean(process.env.DEBUG),
@@ -79,7 +80,7 @@ export function createActualRunner({ dataRoot, api = actual }) {
          * Open the user's budget, run `fn(api)`, then sync changes back to the server.
          * @template T
          * @param {string} userId
-         * @param {{serverUrl: string, password: string, encryptionPassword?: string, budgetId: string}} settings
+         * @param {{serverUrl: string, apiKey: string, encryptionPassword?: string, budgetId: string}} settings
          * @param {(api: typeof actual) => Promise<T>} fn
          * @returns {Promise<T>}
          */

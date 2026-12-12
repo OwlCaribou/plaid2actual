@@ -46,9 +46,22 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 4. **Back up your Actual budget** before the first import: in Actual, Settings → **Export data**. If an import goes wrong (for example, it duplicates transactions you already had), you can restore the backup instead of cleaning up by hand.
 5. In the app:
    1. **Plaid settings**: your Plaid client ID and your **Production** secret from [Developers → Keys](https://dashboard.plaid.com/developers/keys). plaid2actual always uses your real banks.
-   2. **Actual settings**: your Actual server's URL (as reachable from the container, e.g. `http://actual_server:5006` on the same Docker network) and password, then pick the budget.
+   2. **Actual settings**: your Actual server's URL (as reachable from the container, e.g. `http://actual_server:5006` on the same Docker network) and an [API key](#creating-an-actual-api-key), then pick the budget.
    3. **Banks**: link your banks.
    4. **Account mapping**: choose which Actual account each bank account imports into (create the accounts in Actual first), and check each one's start date: it's suggested as the day after the account's newest transaction in Actual, so history you already have isn't imported twice.
+
+### Creating an Actual API key
+
+plaid2actual connects to Actual with an API key, not your server password, so it never sees the password you log in with, and you can revoke its access at any time.
+
+1. In Actual, open your budget and go to **Settings → General → Security → API keys**.
+2. Click **Add key**, give it a name such as `plaid2actual`, and choose **Create key**.
+3. **Copy the key right away.** Actual shows it only once. If you lose it, create a new one.
+4. Paste it into **Actual settings** in plaid2actual. It's stored encrypted, like your other credentials.
+
+To cut off plaid2actual, revoke the key in the same list. See Actual's [API documentation](https://actualbudget.org/docs/api/) for details.
+
+If you don't see an **API keys** setting, update your Actual server.
 
 ### Importing history again
 

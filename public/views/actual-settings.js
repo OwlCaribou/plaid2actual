@@ -9,20 +9,20 @@ export async function render(ctx) {
     return h("div", { style: "display:grid;gap:var(--s6)" },
         pageHeader("Actual settings", "The Actual Budget server and budget that transactions are imported into."),
         section("Server", null, card(serverForm(ctx, s))),
-        section("Budget", "Imports go into one budget on your server.", card(s.serverUrl && s.hasPassword ? budgetPicker(ctx, s) : h("p", { class: "muted" }, "Save your server details first."))));
+        section("Budget", "Imports go into one budget on your server.", card(s.serverUrl && s.hasApiKey ? budgetPicker(ctx, s) : h("p", { class: "muted" }, "Save your server details first."))));
 }
 
 function serverForm(ctx, s) {
     const error = errorSlot();
     const url = h("input", { type: "url", value: s.serverUrl, placeholder: "http://actual_server:5006", autocomplete: "off", spellcheck: "false" });
-    const password = h("input", { type: "password", autocomplete: "new-password", placeholder: s.hasPassword ? "Saved. Leave blank to keep it." : "" });
+    const apiKey = h("input", { type: "password", autocomplete: "new-password", spellcheck: "false", placeholder: s.hasApiKey ? "Saved. Leave blank to keep it." : "" });
     const e2e = h("input", { type: "password", autocomplete: "new-password", placeholder: s.hasEncryptionPassword ? "Saved. Leave blank to keep it." : "Only if your budget is end-to-end encrypted" });
     const clearE2e = s.hasEncryptionPassword && h("input", { type: "checkbox", id: "actual-e2e-clear" });
 
     const save = h("button", { class: "btn btn--primary", type: "submit" }, "Save server");
     const form = h("form", { class: "form" },
         field({ id: "actual-url", label: "Server URL", hint: "As reachable from the plaid2actual container. On the same Docker network, use the service name, e.g. http://actual_server:5006.", control: url }),
-        field({ id: "actual-password", label: "Server password", hint: "The password you log in to Actual with. Stored encrypted.", control: password }),
+        field({ id: "actual-api-key", label: "API key", hint: "In Actual: Settings → General → Security → API keys → Add key. It is shown only once, so paste it here right away. Stored encrypted.", control: apiKey }),
         field({ id: "actual-e2e", label: "End-to-end encryption password", hint: "Leave empty unless you turned on end-to-end encryption in Actual.", control: e2e }),
         clearE2e && h("label", { class: "check", for: "actual-e2e-clear" }, clearE2e, h("span", {}, "Remove the saved encryption password")),
         error.el,
@@ -44,7 +44,7 @@ function serverForm(ctx, s) {
             try {
                 await api("PUT", "/api/settings/actual", {
                     serverUrl: url.value,
-                    password: password.value,
+                    apiKey: apiKey.value,
                     encryptionPassword: e2e.value,
                     clearEncryptionPassword: clearE2e?.checked ?? false,
                 });

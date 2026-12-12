@@ -43,8 +43,9 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 
 ### Security
 
+- plaid2actual connects to Actual with an API key (`sessionToken`), never the server password. Don't add a password sign-in.
 - All Actual API use goes through the runner in `actual.js` (`withBudget` / `listBudgets`). `@actual-app/api` is a process-wide singleton, so never call it directly from request handlers.
-- Secrets (Plaid secret, bank access tokens, Actual passwords) are stored only via the user's cipher (`keyFor(userId)` in `service.js`) and are write-only in the API: return `hasX: true`, never the value.
+- Secrets (Plaid secret, bank access tokens, Actual API key and end-to-end encryption password) are stored only via the user's cipher (`keyFor(userId)` in `service.js`) and are write-only in the API: return `hasX: true`, never the value.
 - The password is the only key to stored secrets. Never store the password, a hash of it, or an unwrapped data key on disk, and never add a server-wide key that could decrypt them. After a restart, keys are locked until login; code that needs secrets must handle the locked state (423).
 - The Actual runner deletes Actual's local data (budget copy, server token, budget keys) after every session and at startup. Keep it that way: it would otherwise be readable without the password.
 - Session cookies are signed with a random per-process key, so a restart logs everyone out (which is what unlocks the keys again).
