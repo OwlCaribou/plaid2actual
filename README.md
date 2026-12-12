@@ -7,6 +7,9 @@ plaid2actual imports transactions from your bank accounts into [Actual Budget](h
 
 It is a revival of [youngcw/actualplaid](https://github.com/youngcw/actualplaid). That project was deprecated in 2024, when Plaid shut down its free "development" environment. Plaid now offers a free [Trial plan](https://plaid.com/docs/account/billing/) with real production data for up to 10 bank connections, which is plenty for personal use. plaid2actual is built for that plan, and works with paid plans too.
 
+> [!WARNING]
+> **This is beta software, developed for my own personal use.** It comes with no warranty and no guarantees of any kind: it is provided as is, it may have bugs, and it may change or break without notice. It handles your bank connections and writes to your budget, so use it at your own risk and back up your Actual budget first. See [Installation](#installation).
+
 ![The Banks page: linked bank logins, their accounts and how many Plaid connections are used](docs/screenshots/banks.png)
 
 ![The Account mapping page: which Actual account each bank account imports into, and from which date](docs/screenshots/account-mapping.png)
