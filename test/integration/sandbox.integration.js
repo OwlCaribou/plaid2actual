@@ -75,7 +75,10 @@ async function bootstrapActualServer() {
  * the same `sessionToken`). Never printed. Caveat: this is a login token, not a key made under Settings → Security →
  * API keys, so it proves the `sessionToken` path works but not that the server accepts those keys.
  */
+let cachedActualToken;
 async function actualToken() {
+    // One token for the whole run, so the "nothing readable on disk" check looks for exactly what the app saved.
+    if (cachedActualToken) return cachedActualToken;
     const res = await fetch(`${env.ACTUAL_TEST_SERVER_URL.replace(/\/+$/, "")}/account/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -84,6 +87,7 @@ async function actualToken() {
     assert.equal(res.status, 200, "Actual server login");
     const token = (await res.json()).data?.token;
     assert.ok(token, "Actual session token");
+    cachedActualToken = token;
     return token;
 }
 
