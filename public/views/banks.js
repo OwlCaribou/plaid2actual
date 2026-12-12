@@ -1,9 +1,9 @@
 /** Banks: link, relink, refresh and unlink bank logins (Plaid Items), and connection usage. */
 import { h } from "../lib/dom.js";
 import { api } from "../lib/api.js";
-import { pageHeader, section, card, chip, callout, emptyState, button, busy, toast, confirmDialog, link } from "../lib/ui.js";
+import { pageHeader, section, card, chip, callout, emptyState, button, busy, toast, confirmDialog, link, Kind } from "../lib/ui.js";
 import { date, mask, plural } from "../lib/format.js";
-import { connectBank } from "../lib/plaid-link.js";
+import { connectBank, LinkMode } from "../lib/plaid-link.js";
 
 /** Connections used vs. the plan's limit. */
 export function usageMeter(usage) {
@@ -21,10 +21,10 @@ export function usageMeter(usage) {
 }
 
 function bankStatus(bank) {
-    if (bank.needsRelink) return chip("warn", "Needs login");
-    if (bank.lastError) return chip("danger", "Error");
-    if (!bank.accountsFetched) return chip("warn", "Accounts not loaded");
-    return chip("ok", "Connected");
+    if (bank.needsRelink) return chip(Kind.WARN, "Needs login");
+    if (bank.lastError) return chip(Kind.DANGER, "Error");
+    if (!bank.accountsFetched) return chip(Kind.WARN, "Accounts not loaded");
+    return chip(Kind.OK, "Connected");
 }
 
 export async function render(ctx) {
@@ -63,12 +63,12 @@ export async function render(ctx) {
         }
         await busy(linkBtn, "Opening Plaid…", async () => {
             try {
-                const outcome = await connectBank({ mode: "new" });
+                const outcome = await connectBank({ mode: LinkMode.NEW });
                 if (!outcome) return;
                 toast(outcome.message, outcome.kind);
                 ctx.rerender();
             } catch (e) {
-                toast(e.message, "danger");
+                toast(e.message, Kind.DANGER);
             }
         });
     });
@@ -78,8 +78,8 @@ export async function render(ctx) {
     return h("div", { style: "display:grid;gap:var(--s6)" },
         pageHeader("Banks", "Each bank login you link through Plaid. A login can include several accounts.", linkBtn),
         status.testMode
-            ? callout("warn", h("p", {}, h("strong", {}, "Test mode: "), "these are Plaid's test banks. Log in with username ", h("code", {}, "user_good"), " and password ", h("code", {}, "pass_good"), ". Test banks don't use any connections."))
-            : callout("info", h("p", {}, "Each new bank login permanently uses one of your Plaid plan's connections, even if you unlink it later. Log in to each bank only once.")),
+            ? callout(Kind.WARN, h("p", {}, h("strong", {}, "Test mode: "), "these are Plaid's test banks. Log in with username ", h("code", {}, "user_good"), " and password ", h("code", {}, "pass_good"), ". Test banks don't use any connections."))
+            : callout(Kind.INFO, h("p", {}, "Each new bank login permanently uses one of your Plaid plan's connections, even if you unlink it later. Log in to each bank only once.")),
         data.usage && card(usageMeter(data.usage)),
         bankCards.length
             ? h("div", { style: "display:grid;gap:var(--s4)" }, bankCards)
@@ -93,11 +93,11 @@ function renderBank(bank, ctx) {
     relinkBtn.addEventListener("click", () =>
         busy(relinkBtn, "Opening Plaid…", async () => {
             try {
-                const outcome = await connectBank({ mode: "update", itemId: bank.itemId });
+                const outcome = await connectBank({ mode: LinkMode.UPDATE, itemId: bank.itemId });
                 if (!outcome) return;
                 toast(outcome.message, outcome.kind);
             } catch (e) {
-                toast(e.message, "danger");
+                toast(e.message, Kind.DANGER);
             }
             // Re-render either way: a failed relink may still have updated the bank's status.
             ctx.rerender();
@@ -112,7 +112,7 @@ function renderBank(bank, ctx) {
                 toast(`${res.bank}: ${plural(res.accounts, "account")}.`);
                 ctx.rerender();
             } catch (e) {
-                toast(e.message, "danger");
+                toast(e.message, Kind.DANGER);
             }
         }));
 
@@ -124,7 +124,7 @@ function renderBank(bank, ctx) {
             body: [
                 h("p", {}, "The next import fetches this bank's transactions again, starting from each account's start date on Account mapping. Your mappings stay, and no Plaid connection is used."),
                 h("p", {}, "Transactions still in the same Actual account aren't duplicated: they're matched by their bank ID. Missing ones come back, including ones you deleted on purpose. A bank account now mapped to a different Actual account gets its history again from its start date, so check that date first."),
-                callout("warn", h("p", {}, h("strong", {}, "Back up your budget first: "), "in Actual, Settings → Export data. If anything imports wrongly, you can restore it.")),
+                callout(Kind.WARN, h("p", {}, h("strong", {}, "Back up your budget first: "), "in Actual, Settings → Export data. If anything imports wrongly, you can restore it.")),
             ],
             confirmLabel: "Re-import on next import",
         });
@@ -134,7 +134,7 @@ function renderBank(bank, ctx) {
             toast(`${bank.bank}'s history will be imported again on the next import. Check the start dates on Account mapping first.`);
             ctx.rerender();
         } catch (e) {
-            toast(e.message, "danger");
+            toast(e.message, Kind.DANGER);
         }
     });
 
@@ -144,7 +144,7 @@ function renderBank(bank, ctx) {
             title: `Unlink ${bank.bank}?`,
             body: [
                 h("p", {}, "plaid2actual stops importing from this bank and removes it from your Plaid account. Its account mappings are removed. Transactions already in Actual stay there."),
-                callout("warn", h("p", {}, h("strong", {}, "This does not free up a connection. "), "The bank keeps counting against your plan's limit, and linking it again later uses another connection.")),
+                callout(Kind.WARN, h("p", {}, h("strong", {}, "This does not free up a connection. "), "The bank keeps counting against your plan's limit, and linking it again later uses another connection.")),
                 h("p", { class: "muted" }, "If the bank just needs you to log in again, use Relink instead."),
             ],
             acknowledge: "I understand this won't free up a connection, and I won't use this bank with plaid2actual again.",
@@ -154,10 +154,10 @@ function renderBank(bank, ctx) {
         if (!ok) return;
         try {
             const res = await api("DELETE", `/api/banks/${encodeURIComponent(bank.itemId)}`, { confirmNoRefund: true });
-            toast(res.warning ?? `Unlinked ${bank.bank}.`, res.warning ? "info" : "ok");
+            toast(res.warning ?? `Unlinked ${bank.bank}.`, res.warning ? Kind.INFO : Kind.OK);
             ctx.rerender();
         } catch (e) {
-            toast(e.message, "danger");
+            toast(e.message, Kind.DANGER);
         }
     });
 
@@ -168,7 +168,7 @@ function renderBank(bank, ctx) {
                 bankStatus(bank),
                 h("span", { class: "bank__meta" }, `Linked ${date(bank.linkedAt)}`)),
             h("div", { class: "bank__actions" }, relinkBtn, refreshBtn, reimportBtn, unlinkBtn)),
-        bank.lastError && callout(bank.needsRelink ? "warn" : "danger",
+        bank.lastError && callout(bank.needsRelink ? Kind.WARN : Kind.DANGER,
             h("p", {}, bank.needsRelink ? "The bank needs you to log in again. Imports from it are paused until you do." : bank.lastError.message)),
         bank.accounts.length
             ? h("ul", { class: "accounts" }, bank.accounts.map((a) =>

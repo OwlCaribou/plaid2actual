@@ -1,7 +1,7 @@
 /** App shell: session check, login, sidebar navigation and the hash router. */
 import { h, mount } from "./lib/dom.js";
 import { api, setUnauthorizedHandler } from "./lib/api.js";
-import { loading, loadError, toast } from "./lib/ui.js";
+import { loading, loadError, toast, Kind } from "./lib/ui.js";
 import { renderLogin } from "./views/login.js";
 import { resumeOAuthRedirect } from "./lib/plaid-link.js";
 
@@ -146,7 +146,7 @@ async function showApp() {
             navigate("banks");
         }
     } catch (e) {
-        toast(e.message, "danger");
+        toast(e.message, Kind.DANGER);
     }
 }
 
@@ -161,7 +161,7 @@ async function start() {
         } catch {
             // Show the plain login page.
         }
-        toast(locked ? "plaid2actual restarted. Log in to resume imports." : "Your session ended. Log in again.", "info");
+        toast(locked ? "plaid2actual restarted. Log in to resume imports." : "Your session ended. Log in again.", Kind.INFO);
         showLogin(false, locked);
     });
     window.addEventListener("hashchange", route);

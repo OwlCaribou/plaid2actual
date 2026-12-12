@@ -1,7 +1,7 @@
 /** Actual settings: server connection, then the budget to import into. */
 import { h, mount } from "../lib/dom.js";
 import { api } from "../lib/api.js";
-import { pageHeader, section, card, field, errorSlot, busy, toast, callout, confirmDialog, loading } from "../lib/ui.js";
+import { pageHeader, section, card, field, errorSlot, busy, toast, callout, confirmDialog, loading, Kind } from "../lib/ui.js";
 
 /**
  * Names for the budget picker. Budgets with the same name get the end of their sync id added, so a deleted and
@@ -81,7 +81,7 @@ function budgetPicker(ctx, s) {
 
     const current = s.budgetId
         ? h("p", {}, "Importing into ", h("strong", {}, s.budgetName || s.budgetId), ".")
-        : callout("info", h("p", {}, "Choose the budget to import into."));
+        : callout(Kind.INFO, h("p", {}, "Choose the budget to import into."));
 
     async function load() {
         mount(wrap, current, loading("Connecting to your Actual server…"));
@@ -89,14 +89,14 @@ function budgetPicker(ctx, s) {
         try {
             budgets = await api("GET", "/api/actual/budgets");
         } catch (err) {
-            mount(wrap, current, callout("danger", h("p", {}, err.message), h("button", { class: "btn btn--secondary", type: "button", onClick: load }, "Try again")));
+            mount(wrap, current, callout(Kind.DANGER, h("p", {}, err.message), h("button", { class: "btn btn--secondary", type: "button", onClick: load }, "Try again")));
             return;
         }
         if (!ctx.isCurrent()) return;
         const gone = budgetGone(s.budgetId, budgets);
         if (!budgets.length) {
             mount(wrap, !gone && current,
-                callout("warn", h("p", {}, gone
+                callout(Kind.WARN, h("p", {}, gone
                     ? `Your saved budget "${s.budgetName || s.budgetId}" wasn't found on the server (it was deleted, or this API key can't see it), and no other budgets are visible. Create one in Actual or check your API key, then try again.`
                     : "This server has no budgets yet. Create one in Actual, then try again.")), h("button", { class: "btn btn--secondary", type: "button", onClick: load }, "Try again"));
             return;
@@ -109,8 +109,8 @@ function budgetPicker(ctx, s) {
         const save = h("button", { class: "btn btn--primary", type: "submit" }, "Use this budget");
         const form = h("form", { class: "form" },
             gone
-                ? callout("warn", h("p", {}, `Your saved budget "${s.budgetName || s.budgetId}" wasn't found on the server (it was deleted, or this API key can't see it), so imports can't open it. If you deleted it and made a new one, choose the new budget; otherwise check your API key. Your account mappings will be cleared and each bank's full history imported into it.`))
-                : callout("ok", h("p", {}, "Connected to your Actual server.")),
+                ? callout(Kind.WARN, h("p", {}, `Your saved budget "${s.budgetName || s.budgetId}" wasn't found on the server (it was deleted, or this API key can't see it), so imports can't open it. If you deleted it and made a new one, choose the new budget; otherwise check your API key. Your account mappings will be cleared and each bank's full history imported into it.`))
+                : callout(Kind.OK, h("p", {}, "Connected to your Actual server.")),
             field({ id: "actual-budget", label: "Budget", control: select }),
             error.el,
             h("div", { class: "form__actions" }, save));

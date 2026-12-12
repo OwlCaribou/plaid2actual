@@ -1,7 +1,7 @@
 /** Overview: what's set up, what needs attention, the last and next import. */
 import { h } from "../lib/dom.js";
 import { api } from "../lib/api.js";
-import { pageHeader, section, card, chip, callout, button, busy, toast, link } from "../lib/ui.js";
+import { pageHeader, section, card, chip, callout, button, busy, toast, link, Kind } from "../lib/ui.js";
 import { relativeTime, dateTime, plural } from "../lib/format.js";
 import { usageMeter } from "./banks.js";
 import { runSummary } from "./sync.js";
@@ -23,15 +23,15 @@ export async function render(ctx) {
         busy(importBtn, "Importing…", async () => {
             try {
                 const run = await api("POST", "/api/import", {});
-                toast(run.ok ? "Import finished." : "Import finished with errors.", run.ok ? "ok" : "danger");
+                toast(run.ok ? "Import finished." : "Import finished with errors.", run.ok ? Kind.OK : Kind.DANGER);
             } catch (e) {
-                toast(e.message, "danger");
+                toast(e.message, Kind.DANGER);
             }
             ctx.rerender();
         }));
 
     const attention = status.needsRelink.map(({ itemId, bank }) =>
-        callout("warn",
+        callout(Kind.WARN,
             h("p", {}, h("strong", {}, bank), " needs you to log in again. Imports from it are paused until you do."),
             h("a", { class: "btn btn--secondary", href: `#banks`, dataset: { item: itemId } }, "Go to Banks")));
 
@@ -40,7 +40,7 @@ export async function render(ctx) {
         h("span", { class: "stat__label" }, "Last import"),
         last
             ? [h("span", { class: "stat__value" }, relativeTime(last.at)),
-                h("span", { class: "stat__sub" }, chip(last.ok ? "ok" : "danger", last.ok ? "Succeeded" : "Had errors"), " ", runSummary(last))]
+                h("span", { class: "stat__sub" }, chip(last.ok ? Kind.OK : Kind.DANGER, last.ok ? "Succeeded" : "Had errors"), " ", runSummary(last))]
             : [h("span", { class: "stat__value" }, "Never"), h("span", { class: "stat__sub" }, "No imports yet.")]));
 
     const nextCard = card(h("div", { class: "stat" },
@@ -67,5 +67,5 @@ export async function render(ctx) {
         h("div", { class: "grid" }, lastCard, nextCard, banksCard),
         status.usage && section("Plaid connections", "Every bank login you link uses one connection, permanently.", card(usageMeter(status.usage))),
         last && !last.ok && section("Errors in the last import", null,
-            callout("danger", h("ul", { class: "run-errors" }, last.errors.map((e) => h("li", {}, e))), link("#sync", "See import history"))));
+            callout(Kind.DANGER, h("ul", { class: "run-errors" }, last.errors.map((e) => h("li", {}, e))), link("#sync", "See import history"))));
 }

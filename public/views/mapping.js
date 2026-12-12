@@ -1,7 +1,7 @@
 /** Account mapping: which bank account imports into which Actual account, and from which date. */
 import { h, mount } from "../lib/dom.js";
 import { api } from "../lib/api.js";
-import { pageHeader, emptyState, errorSlot, busy, toast } from "../lib/ui.js";
+import { pageHeader, emptyState, errorSlot, busy, toast, Kind } from "../lib/ui.js";
 import { mask, date } from "../lib/format.js";
 
 /**
@@ -172,7 +172,7 @@ export async function render(ctx) {
                 const reimport = banksNeedingReimport(mappings, body, banks.banks);
                 toast(reimport.length
                     ? `Mapping saved. Newly chosen bank accounts only get new transactions: for their earlier ones, use Re-import history on ${reimport.join(", ")}.`
-                    : "Mapping saved. New transactions import on the next run.", reimport.length ? "info" : "ok");
+                    : "Mapping saved. New transactions import on the next run.", reimport.length ? Kind.INFO : Kind.OK);
                 ctx.refreshShell();
                 ctx.rerender();
             } catch (err) {

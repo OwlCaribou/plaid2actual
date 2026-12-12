@@ -1,7 +1,7 @@
 /** Sync & history: how often to import, import now, past runs, and the balance check. */
 import { h } from "../lib/dom.js";
 import { api } from "../lib/api.js";
-import { pageHeader, section, card, chip, field, errorSlot, busy, toast, callout, infoTip } from "../lib/ui.js";
+import { pageHeader, section, card, chip, field, errorSlot, busy, toast, callout, infoTip, Kind } from "../lib/ui.js";
 import { dateTime, relativeTime, duration, money } from "../lib/format.js";
 
 const PRESETS = [60, 180, 360, 720, 1440];
@@ -70,7 +70,7 @@ function importForm(ctx, ready) {
     const error = errorSlot();
     const run = h("button", { class: "btn btn--primary", type: "submit", disabled: !ready }, "Import now");
     const form = h("form", { class: "form form--wide" },
-        !ready && callout("info", h("p", {}, "Finish setting up (Plaid, Actual, a linked bank and at least one mapped account) to import.")),
+        !ready && callout(Kind.INFO, h("p", {}, "Finish setting up (Plaid, Actual, a linked bank and at least one mapped account) to import.")),
         h("p", { class: "muted" }, "Imports everything new since the last import. Where a bank account's history starts is set by its start date on ", h("a", { href: "#mapping" }, "Account mapping"), "."),
         error.el,
         h("div", { class: "form__actions" }, run));
@@ -80,7 +80,7 @@ function importForm(ctx, ready) {
         await busy(run, "Importing…", async () => {
             try {
                 const result = await api("POST", "/api/import", {});
-                toast(result.ok ? `Import finished: ${runSummary(result)}` : "Import finished with errors.", result.ok ? "ok" : "danger");
+                toast(result.ok ? `Import finished: ${runSummary(result)}` : "Import finished with errors.", result.ok ? Kind.OK : Kind.DANGER);
                 ctx.rerender();
             } catch (err) {
                 error.show(err.message);
@@ -98,7 +98,7 @@ function runsTable(runs) {
             h("tbody", {}, runs.map((run) =>
                 h("tr", {},
                     h("td", { title: dateTime(run.at) }, h("div", {}, relativeTime(run.at)), h("div", { class: "muted", style: "font-size:0.82rem" }, run.trigger === "schedule" ? "Scheduled" : "Manual")),
-                    h("td", {}, chip(run.ok ? "ok" : "danger", run.ok ? "Succeeded" : "Errors")),
+                    h("td", {}, chip(run.ok ? Kind.OK : Kind.DANGER, run.ok ? "Succeeded" : "Errors")),
                     h("td", {},
                         h("div", {}, runSummary(run)),
                         run.accounts?.length > 0 && h("div", { class: "muted num", style: "font-size:0.85rem" },
@@ -115,7 +115,7 @@ function balanceCheck(ready) {
                 const rows = await api("POST", "/api/check", {});
                 out.replaceChildren(rows.length ? balanceTable(rows) : h("p", { class: "muted" }, "No mapped accounts to check."));
             } catch (err) {
-                out.replaceChildren(callout("danger", h("p", {}, err.message)));
+                out.replaceChildren(callout(Kind.DANGER, h("p", {}, err.message)));
             }
         }));
     return h("div", { style: "display:grid;gap:var(--s4)" }, h("div", {}, btn), out);
@@ -130,5 +130,5 @@ function balanceTable(rows) {
                 h("td", { class: "num" }, money(r.actual)),
                 h("td", { class: "num" }, money(r.plaid)),
                 h("td", { class: "num" }, r.diff == null ? "—" : money(r.diff)),
-                h("td", {}, r.error ? chip("danger", r.error) : r.match ? chip("ok", "Matches") : chip("warn", "Differs")))))));
+                h("td", {}, r.error ? chip(Kind.DANGER, r.error) : r.match ? chip(Kind.OK, "Matches") : chip(Kind.WARN, "Differs")))))));
 }

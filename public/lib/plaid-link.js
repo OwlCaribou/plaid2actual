@@ -4,10 +4,14 @@
  */
 import { api } from "./api.js";
 import { plural } from "./format.js";
+import { Kind } from "./ui.js";
 
 const PENDING_KEY = "plaid2actual.pendingLink";
 
 const browserLanguages = () => (navigator.languages?.length ? [...navigator.languages] : [navigator.language]);
+
+/** How a Link session is used. The server's names for them (src/service.js). */
+export const LinkMode = Object.freeze({ NEW: "new", UPDATE: "update" });
 
 /** Remember the Link session so it can be finished after an OAuth redirect. */
 function savePending(pending) {
@@ -53,9 +57,9 @@ function runLink(token, receivedRedirectUri) {
  * @returns {Promise<{message: string, kind: "ok" | "info" | "danger"}>}
  */
 async function finish(pending, result) {
-    if (pending.mode === "update") {
+    if (pending.mode === LinkMode.UPDATE) {
         const res = await api("POST", `/api/banks/${encodeURIComponent(pending.itemId)}/relinked`, {});
-        return { message: `${res.bank} is connected again.`, kind: "ok" };
+        return { message: `${res.bank} is connected again.`, kind: Kind.OK };
     }
     const { publicToken, metadata } = result;
     const res = await api("POST", "/api/plaid/exchange", {
@@ -64,16 +68,16 @@ async function finish(pending, result) {
         institutionName: metadata.institution?.name ?? null,
         accounts: (metadata.accounts ?? []).map((a) => ({ name: a.name ?? null, mask: a.mask ?? null })),
     });
-    if (res.duplicate) return { message: res.message, kind: "info" };
-    if (res.warning) return { message: res.warning, kind: "danger" };
-    return { message: `Linked ${res.bank} (${plural(res.accounts, "account")}).`, kind: "ok" };
+    if (res.duplicate) return { message: res.message, kind: Kind.INFO };
+    if (res.warning) return { message: res.warning, kind: Kind.DANGER };
+    return { message: `Linked ${res.bank} (${plural(res.accounts, "account")}).`, kind: Kind.OK };
 }
 
 /**
  * Open Plaid Link to link a new bank (mode "new") or log in to an existing one again (mode "update").
  * Resolves with a message to show, or null if the user closed Link.
  */
-export async function connectBank({ mode = "new", itemId } = {}) {
+export async function connectBank({ mode = LinkMode.NEW, itemId } = {}) {
     const { linkToken } = await api("POST", "/api/plaid/link-token", { mode, itemId, languages: browserLanguages() });
     const pending = { mode, itemId, linkToken };
     savePending(pending);
@@ -96,7 +100,7 @@ export async function resumeOAuthRedirect() {
     // Drop the OAuth parameters from the address bar either way.
     history.replaceState(null, "", location.pathname + location.hash);
     const pending = takePending();
-    if (!pending) return { message: "The bank login couldn't be finished here. Start it again from Banks, in the same browser.", kind: "danger" };
+    if (!pending) return { message: "The bank login couldn't be finished here. Start it again from Banks, in the same browser.", kind: Kind.DANGER };
     const result = await runLink(pending.linkToken, receivedRedirectUri);
     return result ? finish(pending, result) : null;
 }

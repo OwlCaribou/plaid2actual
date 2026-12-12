@@ -36,7 +36,10 @@ export function card(...children) {
     return h("div", { class: "card" }, children);
 }
 
-/** A status chip. kind: ok | warn | danger | neutral | info */
+/** The kinds of message, chip and toast. They name CSS classes (`callout--warn`, `chip--ok`, ...), so a typo is unstyled. */
+export const Kind = Object.freeze({ OK: "ok", WARN: "warn", DANGER: "danger", INFO: "info", NEUTRAL: "neutral" });
+
+/** A status chip. kind: one of Kind. */
 export function chip(kind, text) {
     return h("span", { class: `chip chip--${kind}` }, text);
 }
@@ -46,7 +49,7 @@ export function emptyState(title, text, action) {
 }
 
 export function callout(kind, ...children) {
-    return h("div", { class: `callout callout--${kind}`, role: kind === "danger" ? "alert" : null }, children);
+    return h("div", { class: `callout callout--${kind}`, role: kind === Kind.DANGER ? "alert" : null }, children);
 }
 
 export function link(href, text) {
@@ -114,13 +117,13 @@ function toastRegion() {
 }
 
 /** A short message in the corner. kind: ok | danger | info */
-export function toast(message, kind = "ok") {
-    const el = h("div", { class: `toast toast--${kind}`, role: kind === "danger" ? "alert" : "status" }, message);
+export function toast(message, kind = Kind.OK) {
+    const el = h("div", { class: `toast toast--${kind}`, role: kind === Kind.DANGER ? "alert" : "status" }, message);
     toastRegion().append(el);
     setTimeout(() => {
         el.classList.add("toast--leaving");
         setTimeout(() => el.remove(), 300);
-    }, Math.max(kind === "danger" ? 8000 : 4000, String(message).length * 70)); // long messages stay long enough to read
+    }, Math.max(kind === Kind.DANGER ? 8000 : 4000, String(message).length * 70)); // long messages stay long enough to read
 }
 
 // --- Dialogs ------------------------------------------------------------------------------------
@@ -161,7 +164,7 @@ export function loading(text = "Loading…") {
 
 /** Render an error in place of a page or section. */
 export function loadError(message, retry) {
-    return callout("danger", h("p", {}, message), retry && button("Try again", retry));
+    return callout(Kind.DANGER, h("p", {}, message), retry && button("Try again", retry));
 }
 
 export { h, mount };

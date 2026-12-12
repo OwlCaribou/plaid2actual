@@ -1,7 +1,7 @@
 /** First visit: create the password. Afterwards: log in with it. */
 import { h } from "../lib/dom.js";
 import { api } from "../lib/api.js";
-import { callout, errorSlot, field, busy } from "../lib/ui.js";
+import { callout, errorSlot, field, busy, Kind } from "../lib/ui.js";
 
 const MIN_PASSWORD = 10;
 
@@ -49,10 +49,10 @@ export function renderLogin({ setupRequired, locked = false, onDone, onAccountEx
                     ? "This password encrypts your Plaid and Actual credentials and your linked banks."
                     : "Enter your password to manage your bank imports.")),
             h("div", { class: "card" },
-                setupRequired && callout("warn",
+                setupRequired && callout(Kind.WARN,
                     h("p", {}, h("strong", {}, "There is no way to reset this password. "),
                         "It's the only key to your saved credentials, so store it somewhere safe, like a password manager. If it's lost, you'll have to set everything up again, and on Plaid's Trial plan linking your banks again uses new connections."),
                     h("p", {}, "After plaid2actual restarts, imports wait until you log in once.")),
-                locked && callout("info", h("p", {}, "plaid2actual restarted, so imports are paused. Log in to unlock your saved credentials and resume them.")),
+                locked && callout(Kind.INFO, h("p", {}, "plaid2actual restarted, so imports are paused. Log in to unlock your saved credentials and resume them.")),
                 form)));
 }
