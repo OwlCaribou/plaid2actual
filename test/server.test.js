@@ -1466,7 +1466,7 @@ describe("when things go wrong", () => {
     });
 
     test("the bank's name is looked up when Plaid doesn't include it, and linking still works if that fails", async () => {
-        for (const [label, institutionError, bank] of [["found", null, "Looked-up Bank"], ["lookup fails", new Error("down"), "Test Bank"]]) {
+        for (const [label, institutionError, bank] of [["found", null, "Looked-up Bank"], ["lookup fails", new Error("down"), "Bank"]]) {
             const ctx = await makeApp();
             await configure(ctx);
             ctx.plaid.noInstitutionName = true;
@@ -1474,8 +1474,7 @@ describe("when things go wrong", () => {
             await linkBank(ctx);
             const banks = (await ctx.call("GET", "/api/banks")).body.banks;
             assert.equal(banks.length, 1, label);
-            assert.ok(banks[0].bank, label);
-            if (!institutionError) assert.equal(banks[0].bank, bank, label);
+            assert.equal(banks[0].bank, bank, label);
         }
     });
 });

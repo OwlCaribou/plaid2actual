@@ -130,17 +130,39 @@ test("users whose credentials are locked (after a restart) are skipped, with one
     assert.deepEqual(scheduler.dueUsers(), ["u"]);
 });
 
+/** Wait until `check()` is true, up to a deadline (timers on a busy machine can be late). */
+async function until(check, what) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) return;
+        await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.fail(`timed out waiting for: ${what}`);
+}
+
 test("start() imports right away, ticks again on its own, and stop() ends it", async () => {
     const { scheduler, calls, advance } = setup({ u: readyUser({ intervalMinutes: 1 }) }, { tickMs: 5 });
-    scheduler.start();
-    scheduler.start(); // starting twice doesn't start a second timer
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(calls.length, 1, "imported once, then not due again");
-    advance(2 * MIN);
-    await new Promise((r) => setTimeout(r, 30));
-    assert.equal(calls.length, 2, "due again after the interval, picked up by the timer");
-    await scheduler.stop();
+    try {
+        scheduler.start();
+        scheduler.start(); // starting twice doesn't start a second timer
+        await until(() => calls.length === 1, "the first import");
+        await new Promise((r) => setTimeout(r, 50));
+        assert.equal(calls.length, 1, "not due again yet");
+        advance(2 * MIN);
+        await until(() => calls.length === 2, "the import after the interval");
+    } finally {
+        await scheduler.stop();
+    }
     advance(5 * MIN);
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 50));
     assert.equal(calls.length, 2, "nothing after stop()");
+});
+
+test("Actual isn't ready to sync without an API key", () => {
+    const base = { ...readyUser(), actual: { serverUrl: "http://a", apiKey: "enc", budgetId: "g1" } };
+    assert.equal(isReadyToSync(withDefaults(structuredClone(base))), true);
+    for (const missing of ["serverUrl", "apiKey", "budgetId"]) {
+        const user = structuredClone(base);
+        user.actual[missing] = "";
+        assert.equal(isReadyToSync(withDefaults(user)), false, missing);
+    }
 });
