@@ -14,7 +14,6 @@ export class UserError extends Error {
     }
 }
 
-/** Plaid environments the service can use. Users always get Production; Sandbox is for tests only. */
 /** Days of history to request when a bank is linked: Plaid's maximum. Each account's start date trims it. */
 const DAYS_REQUESTED = 730;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

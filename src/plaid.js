@@ -1,11 +1,13 @@
 import { PlaidClient, PlaidEnvironment, PlaidError } from "plaid";
-import { PlaidEnv } from "./plaid-env.js";
+import { PlaidEnv, PLAID_ENVS } from "./plaid-env.js";
 
 /**
  * A Plaid client for one user's Plaid keys.
  * @param {{env: "sandbox" | "production", clientId: string, secret: string}} settings
  */
 export function createPlaidClient({ env, clientId, secret }) {
+    // A typo must never quietly select the Sandbox.
+    if (!PLAID_ENVS.includes(env)) throw new Error(`Unknown Plaid environment: ${env}`);
     return new PlaidClient({
         environment: env === PlaidEnv.PRODUCTION ? PlaidEnvironment.Production : PlaidEnvironment.Sandbox,
         clientId,

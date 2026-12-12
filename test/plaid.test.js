@@ -79,6 +79,13 @@ test("describeError formats Plaid errors and plain errors", () => {
     assert.equal(plaidErrorCode(new Error("plain")), undefined);
 });
 
+test("the Plaid client refuses an unknown environment instead of falling back to the Sandbox", async () => {
+    const { createPlaidClient } = await import("../src/plaid.js");
+    for (const env of [undefined, "", "prod", "Production", "development"]) {
+        assert.throws(() => createPlaidClient({ env, clientId: "id", secret: "secret" }), /Unknown Plaid environment/, String(env));
+    }
+});
+
 test("the Plaid client times out stalled requests", async () => {
     const { createPlaidClient } = await import("../src/plaid.js");
     const client = createPlaidClient({ env: "sandbox", clientId: "id", secret: "secret" });
