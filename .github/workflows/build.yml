@@ -55,6 +55,8 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    # A runner that never arrives (the arm64 one) would otherwise hold the one-at-a-time build queue for hours.
+    timeout-minutes: 30
     steps:
       # The commit this workflow run was started on, the same one the tests ran against.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +75,10 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           load: true
           tags: plaid2actual:smoke
+          # The same labels and options as the push below, so that build is the one just tested (from this cache).
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          provenance: false
+          sbom: false
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,scope=${{ matrix.arch }},mode=max
 
@@ -116,6 +122,9 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           # The commit this image was built from; promote-latest.yml tags the release on it.
           labels: org.opencontainers.image.revision=${{ github.sha }}
+          # No attestation manifests, so dev stays a plain two-platform image.
+          provenance: false
+          sbom: false
           outputs: type=image,name=owlcaribou/plaid2actual,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.arch }}
 
@@ -137,6 +146,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Download the digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
