@@ -90,7 +90,22 @@ By default, a restart (an update, a reboot, a crash) pauses imports until you lo
    chmod 600 secrets/unlock_key
    ```
 
-2. In `docker-compose.yml`, uncomment the two `secrets:` blocks (the one under the service and the one at the bottom) so the file is mounted at `/run/secrets/unlock_key`. Then run `docker compose up -d`.
+2. Add the secret to `docker-compose.yml`, so the file is mounted at `/run/secrets/unlock_key`. Add `secrets:` under the service, and a second, top-level `secrets:` at the end of the file (it lines up with `services:`, not with the service). The finished file looks like this:
+
+   ```yaml
+   services:
+     plaid2actual:
+       image: owlcaribou/plaid2actual:latest
+       # ...the rest of the service as before...
+       secrets:
+         - unlock_key
+
+   secrets:
+     unlock_key:
+       file: ./secrets/unlock_key
+   ```
+
+   Then run `docker compose up -d`.
 3. In the app, open **Sync & history → After a restart**, enter your password and click **Turn on**.
 
 To turn it off, click **Turn off** there. That deletes the sealed copy, so the next restart waits for a login again. Deleting or changing the key file does the same in effect: imports then wait for a login, and the page says why.
