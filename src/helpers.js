@@ -75,6 +75,17 @@ export const RELINK_ERROR_CODES = new Set(["ITEM_LOGIN_REQUIRED", "PENDING_EXPIR
 const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerCase() : null);
 
 // Compares by UTF-16 code unit, so the order is the same everywhere (unlike localeCompare).
+/**
+ * Why a new bank login was refused as a possible duplicate of one already linked (see findDuplicateItem).
+ * These cross from helpers.js to service.js (and the API), so name them once.
+ */
+export const DuplicateReason = Object.freeze({
+    SAME_ACCOUNT: "same-account",
+    ACCOUNTS_UNKNOWN: "accounts-unknown",
+    NO_ACCOUNTS: "no-accounts",
+    UNVERIFIABLE: "unverifiable",
+});
+
 const byCode = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -118,17 +129,17 @@ export function findDuplicateItem(state, institutionId, incoming) {
         // (equal labels give the same answer whichever is picked).
         const first = (list) => list.filter(matches).sort((a, b) => byCode(label(a) ?? "", label(b) ?? ""))[0];
         const now = first(current);
-        if (now) return { itemId, reason: "same-account", account: label(now), previously: false };
+        if (now) return { itemId, reason: DuplicateReason.SAME_ACCOUNT, account: label(now), previously: false };
         const before = first(earlier);
-        if (before) previous ??= { itemId, reason: "same-account", account: label(before), previously: true };
+        if (before) previous ??= { itemId, reason: DuplicateReason.SAME_ACCOUNT, account: label(before), previously: true };
         // Nothing to compare with: accounts never loaded (Refresh accounts fixes that), or none shared right now
         // (only Relink, to share accounts, or unlinking does). Accounts shared before don't change that.
         if (item.accountsFetched === false) unloaded.push(itemId);
-        else if (!current.length) none ??= { itemId, reason: "no-accounts" };
+        else if (!current.length) none ??= { itemId, reason: DuplicateReason.NO_ACCOUNTS };
         if ([...current, ...earlier].some(blank)) unverifiable = true;
     }
     // A definite earlier match is proof, so it comes first; if another login hasn't loaded its accounts, say so too.
     if (previous) return unloaded.some((id) => id !== previous.itemId) ? { ...previous, alsoUnloaded: true } : previous;
-    if (unloaded.length) return { itemId: unloaded[0], reason: "accounts-unknown" };
-    return none ?? (unverifiable ? { itemId: sameBank[0][0], reason: "unverifiable" } : null);
+    if (unloaded.length) return { itemId: unloaded[0], reason: DuplicateReason.ACCOUNTS_UNKNOWN };
+    return none ?? (unverifiable ? { itemId: sameBank[0][0], reason: DuplicateReason.UNVERIFIABLE } : null);
 }

@@ -3,7 +3,7 @@ import { PlaidTimeoutError } from "plaid";
 import { createPlaidClient, syncItemTransactions, describeError, plaidErrorCode } from "./plaid.js";
 import { PlaidEnv, PLAID_ENVS } from "./plaid-env.js";
 import { applyPlaidChanges, getBalance, ActualError } from "./actual.js";
-import { linkLanguage, mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, findDuplicateItem, RELINK_ERROR_CODES } from "./helpers.js";
+import { linkLanguage, mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, findDuplicateItem, DuplicateReason, RELINK_ERROR_CODES } from "./helpers.js";
 
 /** A problem with the request or the user's setup, shown to the user as-is. */
 export class UserError extends Error {
@@ -13,6 +13,9 @@ export class UserError extends Error {
         this.status = status;
     }
 }
+
+/** How a Plaid Link token is used: link another bank, or log in to an existing one again. The browser sends these. */
+export const LinkMode = Object.freeze({ NEW: "new", UPDATE: "update" });
 
 /** Days of history to request when a bank is linked: Plaid's maximum. Each account's start date trims it. */
 const DAYS_REQUESTED = 730;
@@ -104,15 +107,15 @@ function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
     const unloaded = alsoUnloaded ? ` This account may instead belong to another login at ${bank} whose accounts haven't loaded yet: use Refresh accounts on each ${bank} login on Banks, then try again.` : "";
     const refused = "Nothing was linked and no connection was used.";
     switch (reason) {
-        case "same-account":
+        case DuplicateReason.SAME_ACCOUNT:
             return previously
                 ? `${bank} already shared ${account ? `"${account}"` : "an account like this one"} through an earlier link and then stopped sharing it, so this login was refused and no connection was used. To import it, use Relink on ${bank} and share it again. ${unlink}${unloaded}`
                 : `${bank} is already linked${account ? ` (it shares "${account}")` : ""}, so it wasn't linked again and no connection was used. If it needs a new login, use Relink on it. ${unlink}`;
-        case "accounts-unknown":
+        case DuplicateReason.ACCOUNTS_UNKNOWN:
             return `${bank} is already linked, but its accounts haven't loaded, so this login can't be checked against it. ${refused} Use Refresh accounts on each ${bank} login on Banks first (it's free), then link again. If it's the same login, use Relink instead. Don't unlink before refreshing. If it's still refused after that, there is one more option. ${unlink}`;
-        case "no-accounts":
+        case DuplicateReason.NO_ACCOUNTS:
             return `${bank} is already linked but shares no accounts, so this login can't be checked against it. ${refused} If it's the same login, use Relink on ${bank} to share its accounts. ${unlink}`;
-        default: // unverifiable
+        default: // DuplicateReason.UNVERIFIABLE
             return `This may be ${bank}, which is already linked: Plaid didn't share enough about the accounts to tell them apart. ${refused} To log in to ${bank} again, use Relink on it. ${unlink}`;
     }
 }
@@ -317,7 +320,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
      * A Plaid Link token. "new" links another bank (a new Item); "update" re-authenticates an existing one
      * without using another connection.
      */
-    async function linkToken(userId, { mode = "new", itemId, languages } = {}) {
+    async function linkToken(userId, { mode = LinkMode.NEW, itemId, languages } = {}) {
         const cipher = keyFor(userId);
         const user = readUser(userId);
         const plaid = plaidFor(user, cipher);
@@ -329,13 +332,13 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             language: linkLanguage(languages),
             ...(user.plaid.redirectUri ? { redirect_uri: user.plaid.redirectUri } : {}),
         };
-        if (mode === "update") {
+        if (mode === LinkMode.UPDATE) {
             const item = own(state.items, itemId);
             if (!item) throw new UserError("That bank isn't linked.", 404);
             request.access_token = cipher.decrypt(item.token);
             // Let the user change which accounts the bank shares (it still never creates a new connection).
             request.update = { account_selection_enabled: true };
-        } else if (mode === "new") {
+        } else if (mode === LinkMode.NEW) {
             request.products = ["transactions"];
             request.transactions = { days_requested: DAYS_REQUESTED };
         } else {
