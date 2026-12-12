@@ -1,3 +1,5 @@
+import { PlaidEnv } from "./plaid-env.js";
+
 /** Port the web UI listens on inside the container. Publish a different host port to change it. */
 export const PORT = 3000;
 
@@ -26,7 +28,7 @@ export function configDir(env = process.env) {
  */
 export function plaidEnvFromEnv(env = process.env) {
     const value = env.PLAID2ACTUAL_TEST_PLAID_ENV;
-    if (!value) return "production";
-    if (value !== "sandbox") throw new ConfigError(`PLAID2ACTUAL_TEST_PLAID_ENV can only be "sandbox" (got "${value}")`);
-    return "sandbox";
+    if (!value) return PlaidEnv.PRODUCTION;
+    if (value !== PlaidEnv.SANDBOX) throw new ConfigError(`PLAID2ACTUAL_TEST_PLAID_ENV can only be "${PlaidEnv.SANDBOX}" (got "${value}")`);
+    return PlaidEnv.SANDBOX;
 }

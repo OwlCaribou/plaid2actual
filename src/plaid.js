@@ -1,4 +1,5 @@
 import { PlaidClient, PlaidEnvironment, PlaidError } from "plaid";
+import { PlaidEnv } from "./plaid-env.js";
 
 /**
  * A Plaid client for one user's Plaid keys.
@@ -6,7 +7,7 @@ import { PlaidClient, PlaidEnvironment, PlaidError } from "plaid";
  */
 export function createPlaidClient({ env, clientId, secret }) {
     return new PlaidClient({
-        environment: env === "production" ? PlaidEnvironment.Production : PlaidEnvironment.Sandbox,
+        environment: env === PlaidEnv.PRODUCTION ? PlaidEnvironment.Production : PlaidEnvironment.Sandbox,
         clientId,
         secret,
         maxRetries: 2,
@@ -31,7 +32,7 @@ export function describeError(e, env) {
         const { error_code, error_message, request_id } = e.body;
         // Most often a Sandbox secret used with the Production environment, or the other way around.
         const hint = error_code === "INVALID_API_KEYS" && env
-            ? ` Check that the Plaid secret is your ${env === "production" ? "Production" : "Sandbox"} secret, matching the selected environment.`
+            ? ` Check that the Plaid secret is your ${env === PlaidEnv.PRODUCTION ? "Production" : "Sandbox"} secret, matching the selected environment.`
             : "";
         return `${error_code || "PLAID_ERROR"}: ${error_message || e.message}${request_id ? ` (request_id ${request_id})` : ""}${hint}`;
     }

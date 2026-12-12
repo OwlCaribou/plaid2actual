@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { PlaidTimeoutError } from "plaid";
 import { createPlaidClient, syncItemTransactions, describeError, plaidErrorCode } from "./plaid.js";
+import { PlaidEnv, PLAID_ENVS } from "./plaid-env.js";
 import { applyPlaidChanges, getBalance, ActualError } from "./actual.js";
 import { linkLanguage, mappingsByItem, changesForAccount, plaidBalanceForActual, itemUsage, findDuplicateItem, RELINK_ERROR_CODES } from "./helpers.js";
 
@@ -14,7 +15,6 @@ export class UserError extends Error {
 }
 
 /** Plaid environments the service can use. Users always get Production; Sandbox is for tests only. */
-const PLAID_ENVS = ["sandbox", "production"];
 /** Days of history to request when a bank is linked: Plaid's maximum. Each account's start date trims it. */
 const DAYS_REQUESTED = 730;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -67,7 +67,7 @@ export const isPlaidConfigured = (user) => Boolean(user.plaid.clientId && user.p
 export const isActualConfigured = (user) => Boolean(user.actual.serverUrl && user.actual.apiKey && user.actual.budgetId);
 
 /** Ready for scheduled imports: both services configured and at least one account mapped. */
-export function isReadyToSync(user, plaidEnv = "production") {
+export function isReadyToSync(user, plaidEnv = PlaidEnv.PRODUCTION) {
     return isPlaidConfigured(user) && isActualConfigured(user) && Object.keys(envState(user, plaidEnv).mappings).length > 0;
 }
 
@@ -119,7 +119,7 @@ function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
 }
 
 export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = "production" }) {
-    // Always Production for users. Only tests pass "sandbox" (there is deliberately no setting or env var for it).
+    // Always Production for users. Only tests pass PlaidEnv.SANDBOX (there is deliberately no setting or env var for it).
     if (!PLAID_ENVS.includes(plaidEnv)) throw new Error(`Unknown Plaid environment: ${plaidEnv}`);
     const running = new Set();
     const exchanges = new Map(); // userId → the last bank link (public token exchange) in progress
@@ -288,7 +288,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
     // --- Banks ----------------------------------------------------------------------------------
 
     function usageFor(user, state) {
-        return plaidEnv === "production" ? itemUsage(state.itemsCreated.length, user.plaid.itemLimit) : null;
+        return plaidEnv === PlaidEnv.PRODUCTION ? itemUsage(state.itemsCreated.length, user.plaid.itemLimit) : null;
     }
 
     function listBanks(userId) {
@@ -819,7 +819,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const lastRunAt = user.sync.lastRunAt;
         return {
             // Local test mode (Plaid Sandbox), so the UI can say so on every page.
-            testMode: plaidEnv === "sandbox",
+            testMode: plaidEnv === PlaidEnv.SANDBOX,
             plaidConfigured: isPlaidConfigured(user),
             actualConfigured: isActualConfigured(user),
             banks: Object.keys(state.items).length,

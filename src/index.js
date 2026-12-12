@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import path from "node:path";
+import { PlaidEnv } from "./plaid-env.js";
 import { configDir, plaidEnvFromEnv, PORT, ConfigError } from "./config.js";
 import { createKeyring } from "./secrets.js";
 import { openDb } from "./db.js";
@@ -15,7 +16,7 @@ async function main() {
     const db = await openDb(path.join(dir, "db.json"));
     const actual = createActualRunner({ dataRoot: path.join(dir, "actual-data") });
     const plaidEnv = plaidEnvFromEnv();
-    if (plaidEnv === "sandbox") {
+    if (plaidEnv === PlaidEnv.SANDBOX) {
         console.warn("TEST MODE: using Plaid Sandbox (fake banks and transactions). Never use this for your real budget.");
     }
     const service = createService({ db, keys, actual, plaidEnv });
