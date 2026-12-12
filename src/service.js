@@ -303,7 +303,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
      * Turn it on (needs the password and the unlock key file) or off. Turning it on stores the user's data key
      * wrapped with the unlock key file, so a restart can unlock without a login. Turning it off deletes that.
      */
-    async function setAutoUnlock(userId, { enabled, password } = {}) {
+    async function setAutoUnlock(userId, body) {
+        const { enabled, password } = body ?? {};
         if (typeof enabled !== "boolean") throw new UserError("Say whether to turn it on or off.");
         if (!enabled) {
             await updateUser(userId, (user) => {
@@ -313,7 +314,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         }
         const file = unlockKeyFile();
         if (file.status === "missing") throw new UserError("The unlock key file isn't mounted in the container. See the README, then restart plaid2actual.", 409);
-        if (file.status === "too-short") throw new UserError(`The unlock key file is too short: use at least ${MIN_UNLOCK_SECRET} characters (openssl rand -hex 32).`, 409);
+        if (file.status === "unreadable") throw new UserError("The unlock key file is there but plaid2actual can't read it. Check its permissions on the host.", 409);
+        if (file.status === "weak") throw new UserError("The unlock key file isn't random enough: use one word of at least 32 characters, made with openssl rand -hex 32.", 409);
         const cipher = await unlockUserKeys(String(password ?? ""), db.read().users.find((u) => u.id === userId).keys);
         if (!cipher) throw new UserError("That password isn't right.", 403);
         const wrapped = wrapForAutoUnlock(cipher, file.secret);

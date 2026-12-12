@@ -5,6 +5,7 @@ import { pageHeader, section, card, chip, field, errorSlot, busy, toast, callout
 import { dateTime, relativeTime, duration, money } from "../lib/format.js";
 
 const PRESETS = [60, 180, 360, 720, 1440];
+const UNLOCK_FILE_PROBLEMS = { missing: "not mounted", unreadable: "not readable", weak: "not random enough" };
 
 /** "Checking +3 ~1 −0, Card +1" for a run. */
 export function runSummary(run) {
@@ -89,7 +90,7 @@ function autoUnlockForm(ctx, unlock) {
                 ? callout(Kind.OK, h("p", {}, "On. After a restart, imports continue without a login. Changing settings still needs your password."))
                 : callout(Kind.WARN, h("p", {}, unlock.keyFile === "ok"
                     ? "On, but the unlock key file no longer matches, so after a restart imports will wait for a login. Turn it off and on again to use the new file."
-                    : `On, but the unlock key file is ${unlock.keyFile === "missing" ? "not mounted" : "too short"}, so after a restart imports will wait for a login.`)),
+                    : `On, but the unlock key file is ${UNLOCK_FILE_PROBLEMS[unlock.keyFile]}, so after a restart imports will wait for a login.`)),
             error.el,
             h("div", { class: "form__actions" }, off));
     }
@@ -97,7 +98,9 @@ function autoUnlockForm(ctx, unlock) {
         return h("div", { class: "form" },
             h("p", { class: "muted" }, unlock.keyFile === "missing"
                 ? "Off. To use this, mount an unlock key file in the container as a Docker secret named unlock_key, then restart plaid2actual. The README has the steps."
-                : "Off. The unlock key file is mounted but too short: use at least 32 characters (openssl rand -hex 32)."));
+                : unlock.keyFile === "unreadable"
+                    ? "Off. The unlock key file is mounted but plaid2actual can't read it. Check its permissions on the host."
+                    : "Off. The unlock key file isn't random enough: use one word of at least 32 characters, made with openssl rand -hex 32."));
     }
     const password = h("input", { type: "password", autocomplete: "current-password" });
     const on = h("button", { class: "btn btn--primary", type: "submit" }, "Turn on");

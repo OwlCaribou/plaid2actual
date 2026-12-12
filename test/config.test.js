@@ -28,6 +28,10 @@ test("the unlock key file is only used when it exists and is long enough", async
         return f;
     };
     assert.deepEqual(readUnlockKeyFile(path.join(dir, "nope")), { status: "missing" });
-    assert.deepEqual(readUnlockKeyFile(write("short")), { status: "too-short" });
-    assert.deepEqual(readUnlockKeyFile(write("k".repeat(64) + "\n")), { status: "ok", secret: "k".repeat(64) }, "a trailing newline is ignored");
+    assert.deepEqual(readUnlockKeyFile(write("short")), { status: "weak" });
+    assert.deepEqual(readUnlockKeyFile(write("a".repeat(64))), { status: "weak" }, "one repeated character");
+    assert.deepEqual(readUnlockKeyFile(write("correct horse battery staple correct horse")), { status: "weak" }, "a passphrase");
+    assert.deepEqual(readUnlockKeyFile(dir), { status: "unreadable" }, "a directory, not a file");
+    const hex = "0123456789abcdef".repeat(4);
+    assert.deepEqual(readUnlockKeyFile(write(hex + "\n")), { status: "ok", secret: hex }, "a trailing newline is ignored");
 });

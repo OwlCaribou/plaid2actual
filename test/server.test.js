@@ -1566,11 +1566,11 @@ describe("keeping imports running after a restart (opt-in)", () => {
         assert.ok(!ctx.raw().includes(SECRET), "the key file's contents are never stored");
     });
 
-    test("a missing, changed or too-short key file leaves it locked, and says why", async () => {
+    test("a missing, changed or weak key file leaves it locked, and says why", async () => {
         const ctx = await setup();
         ctx.setUnlockFile({ status: "ok", secret: SECRET });
         await turnOn(ctx);
-        for (const [file, keyFile] of [[{ status: "missing" }, "missing"], [{ status: "ok", secret: "c".repeat(64) }, "ok"], [{ status: "too-short" }, "too-short"]]) {
+        for (const [file, keyFile] of [[{ status: "missing" }, "missing"], [{ status: "ok", secret: "c".repeat(64) }, "ok"], [{ status: "weak" }, "weak"]]) {
             ctx.setUnlockFile(file);
             await ctx.restart();
             assert.equal(await health(ctx), 503, keyFile);
@@ -1585,14 +1585,30 @@ describe("keeping imports running after a restart (opt-in)", () => {
         let r = await turnOn(ctx);
         assert.equal(r.status, 409);
         assert.match(r.body.error, /isn't mounted/);
-        ctx.setUnlockFile({ status: "too-short" });
-        assert.match((await turnOn(ctx)).body.error, /too short/);
+        ctx.setUnlockFile({ status: "weak" });
+        assert.match((await turnOn(ctx)).body.error, /random enough/);
         ctx.setUnlockFile({ status: "ok", secret: SECRET });
         r = await turnOn(ctx, "not my password");
         assert.equal(r.status, 403, "a wrong password isn't a logged-out session (401)");
         assert.equal((await turnOn(ctx, "")).status, 403);
         assert.equal((await ctx.call("PUT", "/api/settings/auto-unlock", { password: PASSWORD })).status, 400);
         assert.equal((await ctx.call("GET", "/api/settings/auto-unlock")).body.enabled, false);
+    });
+
+    test("guessing the password to turn it on is limited like logging in, and a null body is a plain 400", async () => {
+        const ctx = await setup();
+        ctx.setUnlockFile({ status: "ok", secret: SECRET });
+        for (let i = 0; i < 5; i++) assert.equal((await turnOn(ctx, `guess ${i}`)).status, 403);
+        const blocked = await turnOn(ctx, PASSWORD);
+        assert.equal(blocked.status, 429, "even the right password waits");
+        assert.ok(Number(blocked.res.headers["retry-after"]) > 0);
+        assert.equal((await ctx.call("POST", "/api/login", { password: PASSWORD }, { cookie: null })).status, 429, "and it's the same limit as the login");
+
+        const other = await setup();
+        other.setUnlockFile({ status: "missing" });
+        for (let i = 0; i < 8; i++) assert.equal((await turnOn(other)).status, 409, "refusals that never check the password don't count");
+        assert.equal((await other.call("POST", "/api/login", { password: PASSWORD }, { cookie: null })).status, 200);
+        assert.equal((await other.call("PUT", "/api/settings/auto-unlock", null, { headers: { "content-type": "application/json" } })).status, 400);
     });
 
     test("turning it off deletes the stored copy, and the next restart waits for a login again", async () => {

@@ -9,17 +9,20 @@ export const PORT = 3000;
 export const UNLOCK_KEY_FILE = "/run/secrets/unlock_key";
 
 /**
- * The unlock key file, for "keep importing after a restart".
- * @returns {{status: "missing" | "too-short" | "ok", secret?: string}}
+ * The unlock key file, for "keep importing after a restart". It must look random: a single word of at least 32
+ * characters with at least 12 different ones (`openssl rand -hex 32` does). A passphrase or a repeated character
+ * could be guessed offline by someone who has /config.
+ * @returns {{status: "missing" | "unreadable" | "weak" | "ok", secret?: string}}
  */
 export function readUnlockKeyFile(file = UNLOCK_KEY_FILE) {
     let text;
     try {
         text = fs.readFileSync(file, "utf8").trim();
-    } catch {
-        return { status: "missing" };
+    } catch (e) {
+        return { status: e?.code === "ENOENT" ? "missing" : "unreadable" };
     }
-    return text.length >= MIN_UNLOCK_SECRET ? { status: "ok", secret: text } : { status: "too-short" };
+    const random = text.length >= MIN_UNLOCK_SECRET && !/\s/.test(text) && new Set(text).size >= 12;
+    return random ? { status: "ok", secret: text } : { status: "weak" };
 }
 
 /**

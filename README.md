@@ -105,7 +105,7 @@ To turn it off, click **Turn off** there. That deletes the sealed copy, so the n
 **Best practices**
 
 - **Keep the key file away from `/config`.** Don't put them in the same folder, the same backup, the same cloud-sync folder or the same git repository. Add `secrets/` to your backup exclusions and to `.gitignore`.
-- **Make it random and long**: `openssl rand -hex 32`. plaid2actual refuses anything shorter than 32 characters. Never reuse your password or any other secret.
+- **Make it random and long**: `openssl rand -hex 32`. plaid2actual refuses a file that isn't one word of at least 32 characters with a good mix of them (a passphrase or a repeated character could be guessed offline by someone with `/config`). Never reuse your password or any other secret.
 - **Restrict access**: `chmod 600` on the file, `chmod 700` on its folder, owned by the user who runs Docker. Don't give it to other containers.
 - **Don't pass it as an environment variable.** Those show up in `docker inspect` and in process listings. A mounted secret file doesn't.
 - **Protect the host.** Use full-disk encryption, and keep the machine and your Docker access limited to people you trust.

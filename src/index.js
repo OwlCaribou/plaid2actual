@@ -20,8 +20,13 @@ async function main() {
         console.warn("TEST MODE: using Plaid Sandbox (fake banks and transactions). Never use this for your real budget.");
     }
     const service = createService({ db, keys, actual, plaidEnv, unlockKeyFile: readUnlockKeyFile });
-    for (const r of service.unlockAtStartup()) {
-        console.log(r.unlocked ? "Unlocked your saved credentials with the unlock key file: imports continue after this restart." : `Could not unlock automatically (${r.reason}). Log in to resume imports.`);
+    try {
+        for (const r of service.unlockAtStartup()) {
+            console.log(r.unlocked ? "Unlocked your saved credentials with the unlock key file: imports continue after this restart." : `Imports are waiting for a login: ${r.reason}.`);
+        }
+    } catch (e) {
+        // Never block startup: staying locked until a login is always safe.
+        console.error(`Could not unlock automatically: ${e.message}. Log in to resume imports.`);
     }
     const scheduler = createScheduler({ db, service });
     const app = buildApp({ db, keys, service, logLevel: process.env.DEBUG ? "info" : "error" });

@@ -172,7 +172,20 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         api.get("/api/actual/budgets", async (r) => service.listBudgets(id(r)));
         api.put("/api/settings/actual/budget", async (r) => service.selectBudget(id(r), r.body?.budgetId));
         api.get("/api/settings/auto-unlock", async (r) => service.getAutoUnlock(id(r)));
-        api.put("/api/settings/auto-unlock", async (r) => service.setAutoUnlock(id(r), r.body));
+        api.put("/api/settings/auto-unlock", async (r, reply) => {
+            // Turning it on checks the password, so those guesses share the login limit (the same slow check, and a
+            // stolen session cookie mustn't be a way around it). Refusals that never reach the password don't count.
+            if (r.body?.enabled !== true || service.getAutoUnlock(id(r)).keyFile !== "ok") return service.setAutoUnlock(id(r), r.body);
+            const wait = throttle.retryAfter(LOGIN_THROTTLE_KEY);
+            if (wait) {
+                reply.header("Retry-After", String(wait));
+                throw new UserError(`Too many failed attempts. Try again in ${wait} seconds.`, 429);
+            }
+            throttle.fail(LOGIN_THROTTLE_KEY);
+            const res = await service.setAutoUnlock(id(r), r.body);
+            throttle.succeed(LOGIN_THROTTLE_KEY);
+            return res;
+        });
         api.get("/api/settings/sync", async (r) => service.getSyncSettings(id(r)));
         api.put("/api/settings/sync", async (r) => service.updateSyncSettings(id(r), r.body));
 
