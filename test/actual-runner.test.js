@@ -107,7 +107,7 @@ test("connection and budget problems are ActualErrors", async () => {
 test("a budget that was deleted from the server gets a message that says what to do", async () => {
     await assert.rejects(
         createActualRunner({ dataRoot: dataRoot(), api: fakeApi({ downloadFails: "missing" }) }).withBudget("u1", creds, async () => {}),
-        (e) => e instanceof ActualError && /isn't on the server any more.*choose the new budget on Actual settings/.test(e.message)
+        (e) => e instanceof ActualError && /wasn't found on the server.*choose the new budget on Actual settings.*check the API key/.test(e.message)
     );
 });
 

@@ -124,3 +124,14 @@ test("budgets with the same name are told apart in the picker", async () => {
         ["Xyz (id ending abc123)", "Xyz (id ending def456)", "Other"]
     );
 });
+
+test("the saved budget counts as gone when it isn't on the server, even if the server has none left", async () => {
+    const { budgetGone } = await import("../public/views/actual-settings.js");
+    for (const [saved, budgets, expected] of [
+        ["", [{ value: "a" }], false],
+        ["a", [{ value: "a" }, { value: "b" }], false],
+        ["a", [{ value: "b" }], true],
+        ["a", [], true],
+        ["", [], false],
+    ]) assert.equal(budgetGone(saved, budgets), expected, JSON.stringify([saved, budgets]));
+});

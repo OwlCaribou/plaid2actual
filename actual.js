@@ -97,7 +97,7 @@ export function createActualRunner({ dataRoot, api = actual }) {
                         // Budgets are found by their sync id, which a deleted and recreated budget doesn't keep.
                         throw new ActualError(
                             e?.code === "budget-not-found"
-                                ? "Your Actual budget isn't on the server any more. If you deleted it and made a new one, choose the new budget on Actual settings."
+                                ? "Your Actual budget wasn't found on the server (it was deleted, or this API key can't see it). If you deleted it and made a new one, choose the new budget on Actual settings; otherwise check the API key."
                                 : `Could not open the Actual budget: ${e.message}`,
                             { cause: e }
                         );
