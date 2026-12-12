@@ -8,7 +8,7 @@ export async function render(ctx) {
 
     return h("div", { style: "display:grid;gap:var(--s6)" },
         pageHeader("Actual settings", "The Actual Budget server and budget that transactions are imported into."),
-        section("Server", null, card(serverForm(ctx, s))),
+        section("Server", null, card(s.serverUrl && !s.hasApiKey && callout("warn", h("p", {}, "plaid2actual now connects to Actual with an API key instead of your server password. Create a key in Actual (Settings → General → Security → API keys), paste it below and save. Imports are paused until then.")), serverForm(ctx, s))),
         section("Budget", "Imports go into one budget on your server.", card(s.serverUrl && s.hasApiKey ? budgetPicker(ctx, s) : h("p", { class: "muted" }, "Save your server details first."))));
 }
 

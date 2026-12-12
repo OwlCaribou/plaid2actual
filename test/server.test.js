@@ -372,12 +372,16 @@ describe("settings", () => {
         await signUp(ctx);
         assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "ftp://x", apiKey: "p" })).status, 400);
         assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006" })).status, 400);
-        // The Actual server password is not a way in anymore.
+        // The Actual server password is not a way in anymore: without a key the settings are refused.
         assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", password: "server-password" })).status, 400);
 
         let r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006/", apiKey: ACTUAL_API_KEY, encryptionPassword: "e2e-secret" });
         assert.deepEqual(r.body, { serverUrl: "http://actual:5006", hasApiKey: true, hasEncryptionPassword: true, budgetId: "", budgetName: "" });
         assert.ok(!ctx.raw().includes(ACTUAL_API_KEY) && !ctx.raw().includes("e2e-secret"));
+        // With a key already saved, a sent password is ignored: never stored, and the key stays.
+        r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", password: "server-password-xyz" });
+        assert.equal(r.body.hasApiKey, true);
+        assert.ok(!ctx.raw().includes("server-password-xyz"));
 
         assert.deepEqual((await ctx.call("GET", "/api/actual/budgets")).body, [{ name: "Test budget", value: "g1" }]);
         assert.deepEqual(runnerCalls.at(-1).creds, { serverUrl: "http://actual:5006", apiKey: ACTUAL_API_KEY, encryptionPassword: "e2e-secret", budgetId: "" });

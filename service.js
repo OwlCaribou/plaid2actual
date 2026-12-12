@@ -28,6 +28,8 @@ export const DEFAULT_SYNC_INTERVAL = 360;
 export function withDefaults(user = {}) {
     user.plaid = { clientId: "", secret: "", countryCodes: ["US"], itemLimit: 10, redirectUri: "", ...user.plaid };
     user.actual = { serverUrl: "", apiKey: "", encryptionPassword: "", budgetId: "", budgetName: "", ...user.actual };
+    // The Actual server password is no longer used; don't keep an old one around.
+    delete user.actual.password;
     user.sync = { intervalMinutes: DEFAULT_SYNC_INTERVAL, lastRunAt: null, ...user.sync };
     user.envs ??= {};
     user.runs ??= [];

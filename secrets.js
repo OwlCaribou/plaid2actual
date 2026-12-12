@@ -30,7 +30,7 @@ function open(key, blob) {
 }
 
 /**
- * Encrypts and decrypts one user's stored secrets (Plaid secret and access tokens, Actual passwords)
+ * Encrypts and decrypts one user's stored secrets (Plaid secret and access tokens, Actual API key and end-to-end encryption password)
  * with their data key. AES-256-GCM.
  * @param {Buffer} dataKey 32 bytes
  */

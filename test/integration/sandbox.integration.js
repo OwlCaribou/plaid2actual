@@ -72,7 +72,8 @@ async function bootstrapActualServer() {
 
 /**
  * A session token for the throwaway server, which the app takes as its API key (the app passes it to Actual as
- * the same `sessionToken`). Never printed.
+ * the same `sessionToken`). Never printed. Caveat: this is a login token, not a key made under Settings → Security →
+ * API keys, so it proves the `sessionToken` path works but not that the server accepts those keys.
  */
 async function actualToken() {
     const res = await fetch(`${env.ACTUAL_TEST_SERVER_URL.replace(/\/+$/, "")}/account/login`, {
