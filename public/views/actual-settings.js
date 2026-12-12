@@ -97,7 +97,7 @@ function budgetPicker(ctx, s) {
         if (!budgets.length) {
             mount(wrap, !gone && current,
                 callout("warn", h("p", {}, gone
-                    ? `Your saved budget "${s.budgetName || s.budgetId}" isn't on the server any more, and there are no other budgets. Create one in Actual, then try again.`
+                    ? `Your saved budget "${s.budgetName || s.budgetId}" wasn't found on the server (it was deleted, or this API key can't see it), and no other budgets are visible. Create one in Actual or check your API key, then try again.`
                     : "This server has no budgets yet. Create one in Actual, then try again.")), h("button", { class: "btn btn--secondary", type: "button", onClick: load }, "Try again"));
             return;
         }
@@ -109,7 +109,7 @@ function budgetPicker(ctx, s) {
         const save = h("button", { class: "btn btn--primary", type: "submit" }, "Use this budget");
         const form = h("form", { class: "form" },
             gone
-                ? callout("warn", h("p", {}, `Your saved budget "${s.budgetName || s.budgetId}" isn't on the server any more, so imports can't open it. If you deleted it and made a new one, choose the new budget. Your account mappings will be cleared and each bank's full history imported into it.`))
+                ? callout("warn", h("p", {}, `Your saved budget "${s.budgetName || s.budgetId}" wasn't found on the server (it was deleted, or this API key can't see it), so imports can't open it. If you deleted it and made a new one, choose the new budget; otherwise check your API key. Your account mappings will be cleared and each bank's full history imported into it.`))
                 : callout("ok", h("p", {}, "Connected to your Actual server.")),
             field({ id: "actual-budget", label: "Budget", control: select }),
             error.el,
@@ -121,8 +121,7 @@ function budgetPicker(ctx, s) {
                 error.show("Choose a budget.");
                 return;
             }
-            // The warning already said what switching does, so a gone budget isn't asked twice.
-            if (s.budgetId && !gone && select.value !== s.budgetId) {
+            if (s.budgetId && select.value !== s.budgetId) {
                 const ok = await confirmDialog({
                     title: "Switch budget?",
                     body: h("p", {}, "Your account mappings will be cleared, and the next import brings each bank's full history into the new budget."),
