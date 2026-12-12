@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as actual from "@actual-app/api";
-import { applyPlaidChanges, mapTransaction, budgetChoices, describeImportError } from "../actual.js";
+import { applyPlaidChanges, mapTransaction, budgetChoices, describeImportError, getBalance } from "../actual.js";
 
 /** Plaid-shaped transaction for Plaid account "pa1". Plaid amounts are positive for money out. */
 const T = (id, date, amount, extra = {}) => ({
@@ -229,4 +229,16 @@ test("a dry run counts what would happen without touching Actual", async () => {
     const result = await applyPlaidChanges(actual, acct, "Bank", changes({ added: [T("dry-1", "2025-06-20", 5), T("dry-2", "2025-06-21", 6)] }), { dryRun: true });
     assert.deepEqual([result.added, result.updated, result.removed, result.errors], [2, 0, 0, []]);
     assert.equal((await all()).length, before);
+});
+
+test("the balance only counts cleared transactions up to today", async () => {
+    const account = await actual.createAccount({ name: "Balance test", offbudget: false }, 0);
+    assert.equal(await getBalance(actual, account), 0, "empty account");
+    await actual.addTransactions(account, [
+        { date: "2025-01-01", amount: 10000, cleared: true },
+        { date: "2025-01-02", amount: -2550, cleared: true },
+        { date: "2025-01-03", amount: 99900, cleared: false },
+        { date: "2999-01-01", amount: 5000, cleared: true },
+    ]);
+    assert.equal(await getBalance(actual, account), 74.5);
 });

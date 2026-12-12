@@ -24,7 +24,7 @@ export async function render(ctx) {
         section("Schedule", "Plaid checks your banks for new transactions one to four times a day, so importing more often than every few hours rarely finds more.", card(scheduleForm(ctx, settings, status))),
         section("Import now", null, card(importForm(ctx, ready))),
         section("Recent imports", "The last 20 imports, newest first.", runsTable(runs)),
-        section("Balance check", "Compares each account's balance in Actual with what your bank reports through Plaid. Plaid's balances can be a few hours old.", card(balanceCheck(ready))));
+        section("Balance check", "Compares each account's cleared balance in Actual (uncleared transactions aren't counted) with what your bank reports through Plaid. Plaid's balances can be a few hours old.", card(balanceCheck(ready))));
 }
 
 function scheduleForm(ctx, settings, status) {

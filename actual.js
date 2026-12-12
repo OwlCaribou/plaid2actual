@@ -113,9 +113,16 @@ export function createActualRunner({ dataRoot, api = actual }) {
     };
 }
 
-/** Balance of an Actual account, in currency units (e.g. dollars). */
+/**
+ * Cleared balance of an Actual account, in currency units (e.g. dollars): transactions up to today that are marked
+ * cleared. Uncleared ones (pending at the bank, or entered by hand and not matched yet) aren't counted.
+ */
 export async function getBalance(actualInstance, accountId) {
-    return actualInstance.utils.integerToAmount(await actualInstance.getAccountBalance(accountId));
+    const today = new Date().toLocaleDateString("sv"); // YYYY-MM-DD in the local time zone
+    const { data } = await actualInstance.aqlQuery(
+        actualInstance.q("transactions").filter({ account: accountId, cleared: true, date: { $lte: today } }).calculate({ $sum: "$amount" })
+    );
+    return actualInstance.utils.integerToAmount(data ?? 0);
 }
 
 // ---------------------------------------------------------------------------
