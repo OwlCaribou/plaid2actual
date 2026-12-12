@@ -1,4 +1,4 @@
-[![Node Tests](https://github.com/OwlCaribou/plaid2actual/actions/workflows/tests.yml/badge.svg)](https://github.com/OwlCaribou/plaid2actual/actions/workflows/tests.yml)
+[![Build](https://github.com/OwlCaribou/plaid2actual/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/OwlCaribou/plaid2actual/actions/workflows/build.yml)
 ![Docker Pulls](https://img.shields.io/docker/pulls/owlcaribou/plaid2actual)
 
 # plaid2actual

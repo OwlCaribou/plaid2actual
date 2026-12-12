@@ -12,7 +12,8 @@ on:
       - 'docs/**'
   workflow_dispatch:
 
-# One build at a time, in order: a newer push waits instead of cancelling a build (or its tests) already running.
+# One build at a time: a newer push waits instead of cancelling the run in progress. If several pushes pile up
+# while one runs, only the newest of them runs next.
 concurrency:
   group: docker-build
   cancel-in-progress: false
