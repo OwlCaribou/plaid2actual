@@ -115,3 +115,7 @@ Linking OAuth banks from a desktop browser on `http://localhost` works without a
 - There is one account and no password reset, and the password is the only way to decrypt your saved credentials. If you lose it, delete `/config/db.json` and set everything up again (linked banks are lost, and on the Trial plan linking them again uses new connections).
 - plaid2actual remembers every account each bank login has ever shared, so one you stopped sharing (through Relink) can't be linked again as a new bank, and a joint account can't be linked through a second login once the first shared it. To import it, use Relink on the first bank to share it again; if it's really another login, unlink the first bank (which doesn't give its connection back).
 - After a restart, imports are paused until you log in.
+
+## License
+
+plaid2actual is free software under the [GNU General Public License v3.0](LICENSE). It grew out of [youngcw/actualplaid](https://github.com/youngcw/actualplaid), which was released under the MIT license by Luke Herrington and its contributors; their original work remains under their MIT copyright notice.
