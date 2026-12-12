@@ -181,10 +181,15 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
                 reply.header("Retry-After", String(wait));
                 throw new UserError(`Too many failed attempts. Try again in ${wait} seconds.`, 429);
             }
-            throttle.fail(LOGIN_THROTTLE_KEY);
-            const res = await service.setAutoUnlock(id(r), r.body);
-            throttle.succeed(LOGIN_THROTTLE_KEY);
-            return res;
+            throttle.fail(LOGIN_THROTTLE_KEY); // counted first, so parallel guesses can't all slip past the limit
+            try {
+                const res = await service.setAutoUnlock(id(r), r.body);
+                throttle.forgive(LOGIN_THROTTLE_KEY); // the right password isn't a failure, and doesn't reset the login's own count
+                return res;
+            } catch (e) {
+                if (e.status !== 403) throttle.forgive(LOGIN_THROTTLE_KEY); // not a wrong password
+                throw e;
+            }
         });
         api.get("/api/settings/sync", async (r) => service.getSyncSettings(id(r)));
         api.put("/api/settings/sync", async (r) => service.updateSyncSettings(id(r), r.body));

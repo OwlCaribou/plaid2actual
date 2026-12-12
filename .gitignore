@@ -8,6 +8,9 @@ node_modules/
 # Docker config volume (docker-compose.yml mounts ./config)
 /config/
 
+# The optional unlock key file (see the README). Never commit it.
+/secrets/
+
 # Test / coverage output
 coverage/
 .nyc_output/

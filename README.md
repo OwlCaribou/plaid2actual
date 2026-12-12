@@ -100,17 +100,17 @@ To turn it off, click **Turn off** there. That deletes the sealed copy, so the n
 - **Anyone who has both the key file and your `/config` folder can read your Plaid secret, your bank access tokens and your Actual API key.** Without this setting, a copy of `/config` alone is useless. With it, the key file is the only thing standing in the way.
 - **Anyone who can run commands on the host or inside the container can read the key file**, and so can any bug or compromised dependency in the app that reads files. A stolen access token can read your bank transactions and balances, though it can't move money.
 - **Your Plaid secret and Actual API key are usable too.** Anyone with them can use your Plaid account and read your budget.
-- **A leaked or backed-up key file can't be recalled.** If you think it was exposed, turn the setting off, delete the file, and create a new Plaid secret and Actual API key.
+- **A leaked key file can't be recalled.** Replacing the file doesn't help against someone who already has the old file *and* a copy of `/config` from before: together they open the encryption key, which doesn't change. If the file may have leaked, turn the setting off and delete it, then treat your credentials as exposed: create a new Plaid secret in the Plaid Dashboard and a new Actual API key and enter them in the app. A bank's access token can only be replaced through Plaid (its `/item/access_token/invalidate` endpoint).
 
 **Best practices**
 
 - **Keep the key file away from `/config`.** Don't put them in the same folder, the same backup, the same cloud-sync folder or the same git repository. Add `secrets/` to your backup exclusions and to `.gitignore`.
-- **Make it random and long**: `openssl rand -hex 32`. plaid2actual refuses a file that isn't one word of at least 32 characters with a good mix of them (a passphrase or a repeated character could be guessed offline by someone with `/config`). Never reuse your password or any other secret.
+- **Make it random and long**: `openssl rand -hex 32`. plaid2actual refuses a file that isn't one word of at least 32 characters with a good mix of them. That only catches obvious mistakes such as a passphrase or a repeated character; it can't tell whether a string is truly random, so generate it with the command above. Never reuse your password or any other secret.
 - **Restrict access**: `chmod 600` on the file, `chmod 700` on its folder, owned by the user who runs Docker. Don't give it to other containers.
 - **Don't pass it as an environment variable.** Those show up in `docker inspect` and in process listings. A mounted secret file doesn't.
 - **Protect the host.** Use full-disk encryption, and keep the machine and your Docker access limited to people you trust.
 - **Back up `/config` and the key file separately**, in different places, and only if you need both.
-- **Rotate if in doubt.** Turn the setting off, replace the file with a new random one, and turn it on again.
+- **Replace the file if it's ever copied somewhere it shouldn't be**, but see the risk above: that only protects you from anyone who doesn't also hold an older copy of `/config`. Rotating the file is hygiene, not a way to undo a leak.
 - **Use the monitor.** The Uptime Kuma check below still tells you if imports stop for any reason.
 
 If you can log in after a restart, leaving this off is the safer choice.

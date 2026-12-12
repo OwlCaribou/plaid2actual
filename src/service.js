@@ -315,7 +315,7 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         const file = unlockKeyFile();
         if (file.status === "missing") throw new UserError("The unlock key file isn't mounted in the container. See the README, then restart plaid2actual.", 409);
         if (file.status === "unreadable") throw new UserError("The unlock key file is there but plaid2actual can't read it. Check its permissions on the host.", 409);
-        if (file.status === "weak") throw new UserError("The unlock key file isn't random enough: use one word of at least 32 characters, made with openssl rand -hex 32.", 409);
+        if (file.status === "weak") throw new UserError("The unlock key file isn't random enough: replace it with the output of openssl rand -hex 32.", 409);
         const cipher = await unlockUserKeys(String(password ?? ""), db.read().users.find((u) => u.id === userId).keys);
         if (!cipher) throw new UserError("That password isn't right.", 403);
         const wrapped = wrapForAutoUnlock(cipher, file.secret);

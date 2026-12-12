@@ -1604,6 +1604,13 @@ describe("keeping imports running after a restart (opt-in)", () => {
         assert.ok(Number(blocked.res.headers["retry-after"]) > 0);
         assert.equal((await ctx.call("POST", "/api/login", { password: PASSWORD }, { cookie: null })).status, 429, "and it's the same limit as the login");
 
+        const mixed = await setup();
+        mixed.setUnlockFile({ status: "ok", secret: SECRET });
+        for (let i = 0; i < 4; i++) assert.equal((await mixed.call("POST", "/api/login", { password: "wrong" }, { cookie: null })).status, 401);
+        assert.equal((await turnOn(mixed)).status, 200, "the right password works with 4 login failures on the books, and doesn't refill them");
+        assert.equal((await mixed.call("POST", "/api/login", { password: "wrong" }, { cookie: null })).status, 401);
+        assert.equal((await mixed.call("POST", "/api/login", { password: PASSWORD }, { cookie: null })).status, 429, "the 5th login failure still locks");
+
         const other = await setup();
         other.setUnlockFile({ status: "missing" });
         for (let i = 0; i < 8; i++) assert.equal((await turnOn(other)).status, 409, "refusals that never check the password don't count");

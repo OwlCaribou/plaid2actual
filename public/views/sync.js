@@ -100,7 +100,7 @@ function autoUnlockForm(ctx, unlock) {
                 ? "Off. To use this, mount an unlock key file in the container as a Docker secret named unlock_key, then restart plaid2actual. The README has the steps."
                 : unlock.keyFile === "unreadable"
                     ? "Off. The unlock key file is mounted but plaid2actual can't read it. Check its permissions on the host."
-                    : "Off. The unlock key file isn't random enough: use one word of at least 32 characters, made with openssl rand -hex 32."));
+                    : "Off. The unlock key file isn't random enough: replace it with the output of openssl rand -hex 32."));
     }
     const password = h("input", { type: "password", autocomplete: "current-password" });
     const on = h("button", { class: "btn btn--primary", type: "submit" }, "Turn on");

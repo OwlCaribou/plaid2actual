@@ -10,8 +10,8 @@ export const UNLOCK_KEY_FILE = "/run/secrets/unlock_key";
 
 /**
  * The unlock key file, for "keep importing after a restart". It must look random: a single word of at least 32
- * characters with at least 12 different ones (`openssl rand -hex 32` does). A passphrase or a repeated character
- * could be guessed offline by someone who has /config.
+ * characters with at least 12 different ones (`openssl rand -hex 32` does). That only catches obvious mistakes (a
+ * passphrase, a repeated character), not a patterned string: the file's own randomness is the protection.
  * @returns {{status: "missing" | "unreadable" | "weak" | "ok", secret?: string}}
  */
 export function readUnlockKeyFile(file = UNLOCK_KEY_FILE) {

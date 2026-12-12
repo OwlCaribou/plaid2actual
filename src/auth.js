@@ -72,5 +72,18 @@ export function createThrottle({ max = 5, lockMs = 60_000, clock = () => new Dat
         succeed(key) {
             entries.delete(key);
         },
+        /** Take back one counted failure (an attempt that turned out not to be a wrong guess). Other failures stay. */
+        forgive(key) {
+            const entry = entries.get(key);
+            if (!entry) return;
+            if (entry.lockedUntil) {
+                // Callers check retryAfter first, so a lock here came from the failure being taken back.
+                entry.lockedUntil = 0;
+                entry.failures = max - 1;
+            } else if (entry.failures > 0) {
+                entry.failures--;
+            }
+            if (entry.failures === 0 && !entry.lockedUntil) entries.delete(key);
+        },
     };
 }
