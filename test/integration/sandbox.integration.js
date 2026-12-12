@@ -131,7 +131,7 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
         };
         await bootstrapActualServer();
         ctx.budgetId = await createBudgetOnServer(path.join(dir, "setup-actual"));
-        ctx.actualCreds = { serverUrl: env.ACTUAL_TEST_SERVER_URL, password: env.ACTUAL_TEST_PASSWORD, encryptionPassword: "", budgetId: ctx.budgetId };
+        ctx.actualCreds = { serverUrl: env.ACTUAL_TEST_SERVER_URL, apiKey: await actualToken(), encryptionPassword: "", budgetId: ctx.budgetId };
         boot();
     });
 
@@ -307,7 +307,7 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
 
     test("nothing readable is left on disk", async () => {
         const raw = fs.readFileSync(path.join(ctx.dir, "db.json"), "utf8");
-        for (const secret of [env.PLAID_SANDBOX_SECRET, env.ACTUAL_TEST_PASSWORD, ctx.accessToken, PASSWORD]) {
+        for (const secret of [env.PLAID_SANDBOX_SECRET, env.ACTUAL_TEST_PASSWORD, ctx.actualCreds.apiKey, ctx.accessToken, PASSWORD]) {
             assert.ok(!raw.includes(secret), "a secret was found in db.json");
         }
         const cache = path.join(ctx.dir, "actual-data");
