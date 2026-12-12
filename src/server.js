@@ -82,21 +82,25 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
 
     // --- Session ------------------------------------------------------------------------------
 
+    // Locked: saved credentials are still encrypted (after a restart) and imports wait for a login.
+    const isLocked = () => {
+        const owner = users()[0];
+        return Boolean(owner) && !keys.has(owner.id) && service.isReadyToSync(owner.id);
+    };
+
     app.get("/api/session", async (request) => {
         const all = users();
         const userId = sessions.userId(request);
         const user = all.find((u) => u.id === userId);
-        // locked: saved credentials are still encrypted (after a restart) and imports wait for a login.
-        const owner = all[0];
-        const locked = Boolean(owner) && !keys.has(owner.id) && service.isReadyToSync(owner.id);
+        const locked = isLocked();
         return { setupRequired: all.length === 0, locked, user: user ? publicUser(user) : null };
     });
 
     // For an uptime monitor (e.g. Uptime Kuma): 200 while imports can run, 503 while they're waiting for a login after
-    // a restart. It reveals nothing but that, and the monitor sees "down" on its own when the app is unreachable.
+    // a restart. It says only that (the same as `locked` in /api/session), and the monitor sees "down" on its own when
+    // the app is unreachable. Failing imports are not reported here.
     app.get("/api/health", async (request, reply) => {
-        const owner = users()[0];
-        const locked = Boolean(owner) && !keys.has(owner.id) && service.isReadyToSync(owner.id);
+        const locked = isLocked();
         return reply.code(locked ? 503 : 200).send({ status: locked ? "locked" : "ok" });
     });
 

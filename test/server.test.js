@@ -325,6 +325,15 @@ describe("sessions", () => {
         assert.equal((await ctx.call("GET", "/api/status")).status, 401);
     });
 
+    test("/api/health stays 200 when nothing is waiting for a login", async () => {
+        const ctx = await makeApp();
+        const health = async () => (await ctx.call("GET", "/api/health", undefined, { cookie: null })).status;
+        assert.equal(await health(), 200, "no account yet");
+        await signUp(ctx);
+        await ctx.restart();
+        assert.equal(await health(), 200, "an account that isn't set up to import has nothing to pause");
+    });
+
     test("a restart ends every session", async () => {
         const ctx = await makeApp();
         await signUp(ctx);
@@ -802,13 +811,16 @@ describe("password-protected credentials", () => {
         await linkBank(ctx);
         await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
         const userId = ctx.db.read().users[0].id;
-        const health = async () => (await ctx.call("GET", "/api/health", undefined, { cookie: null }));
-        assert.deepEqual([(await health()).status, (await health()).body], [200, { status: "ok" }]);
+        const health = async () => {
+            const r = await ctx.call("GET", "/api/health", undefined, { cookie: null });
+            return [r.status, r.body];
+        };
+        assert.deepEqual(await health(), [200, { status: "ok" }]);
 
         await ctx.restart();
         assert.equal(ctx.keys.has(userId), false);
         // An uptime monitor sees this: no session needed, and a failing status while imports are waiting for a login.
-        assert.deepEqual([(await health()).status, (await health()).body], [503, { status: "locked" }]);
+        assert.deepEqual(await health(), [503, { status: "locked" }]);
         assert.equal((await ctx.call("GET", "/api/session", undefined, { cookie: null })).body.locked, true, "the login page can say imports are paused");
         assert.equal(ctx.service.isUnlocked(userId), false);
         await assert.rejects(ctx.service.importNow(userId, { trigger: "schedule" }), (e) => e.status === 423 && /Log in to unlock/.test(e.message));
@@ -821,7 +833,7 @@ describe("password-protected credentials", () => {
         ctx.cookie = sessionCookie(ok.res);
         assert.equal(ctx.service.isUnlocked(userId), true);
         assert.equal((await ctx.call("GET", "/api/session")).body.locked, false);
-        assert.equal((await health()).status, 200);
+        assert.deepEqual(await health(), [200, { status: "ok" }]);
         // The saved Plaid secret and bank token are readable again.
         await ctx.call("POST", "/api/plaid/link-token", { mode: "update", itemId: "item-1" });
         assert.equal(ctx.plaid.settings.at(-1).secret, PLAID_SECRET);

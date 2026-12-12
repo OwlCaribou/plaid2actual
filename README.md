@@ -74,9 +74,9 @@ To bring a bank's history in again (for example after clearing transactions in A
 
 **After plaid2actual restarts** (a container restart, an update, a reboot), scheduled imports wait until you log in once, because nothing else can unlock your credentials. Logging out doesn't pause them.
 
-### Getting alerted when syncing stops
+### Getting alerted when imports are waiting for a login
 
-`GET /api/health` needs no login and answers **200** while imports can run and **503** while they're waiting for you to log in after a restart. When plaid2actual can't be reached at all, a monitor sees that as down too. In [Uptime Kuma](https://github.com/louislam/uptime-kuma), add an **HTTP(s)** monitor for `http://<your-host>:3000/api/health` (the default accepted status codes, 200-299, are right), and attach a notification such as email, Telegram or ntfy. Set the check interval to how long you can accept imports being stopped. It reveals nothing except `ok` or `locked`.
+`GET /api/health` needs no login and answers **200** while imports can run and **503** while they're waiting for you to log in after a restart. When plaid2actual can't be reached at all, a monitor sees that as down too. In [Uptime Kuma](https://github.com/louislam/uptime-kuma), add an **HTTP(s)** monitor for `http://<your-host>:3000/api/health` (the default accepted status codes, 200-299, are right), and attach a notification such as email, Telegram or ntfy. Set the check interval to how long you can accept imports being stopped. It says only `ok` or `locked`. It doesn't report imports that fail for other reasons (a revoked key, a bank that needs a new login); those show on the Overview page.
 
 ## Parameters
 
