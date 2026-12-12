@@ -118,6 +118,6 @@ Linking OAuth banks from a desktop browser on `http://localhost` works without a
 
 ## License
 
-plaid2actual is free software under the [GNU General Public License, version 3 only](LICENSE). Copyright (c) 2026 OwlCaribou and plaid2actual contributors.
+plaid2actual is free software under the [GNU General Public License, version 3 only](LICENSE). Copyright (c) 2026 plaid2actual contributors.
 
 It grew out of [youngcw/actualplaid](https://github.com/youngcw/actualplaid) by Luke Herrington and its contributors, which declared the MIT license. Their original work keeps its MIT terms, and the [NOTICE](NOTICE) file carries them. The Docker image includes both files.
