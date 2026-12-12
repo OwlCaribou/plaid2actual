@@ -94,7 +94,13 @@ export function createActualRunner({ dataRoot, api = actual }) {
                             settings.encryptionPassword ? { password: settings.encryptionPassword } : undefined
                         );
                     } catch (e) {
-                        throw new ActualError(`Could not open the Actual budget: ${e.message}`, { cause: e });
+                        // Budgets are found by their sync id, which a deleted and recreated budget doesn't keep.
+                        throw new ActualError(
+                            e?.code === "budget-not-found"
+                                ? "Your Actual budget isn't on the server any more. If you deleted it and made a new one, choose the new budget on Actual settings."
+                                : `Could not open the Actual budget: ${e.message}`,
+                            { cause: e }
+                        );
                     }
                     const result = await fn(api);
                     await api.sync();

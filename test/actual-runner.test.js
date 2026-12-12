@@ -29,6 +29,7 @@ function fakeApi({ initFails = false, downloadFails = false } = {}) {
         },
         downloadBudget: async (...args) => {
             calls.push(["downloadBudget", ...args]);
+            if (downloadFails === "missing") throw Object.assign(new Error('Budget "g1" not found.'), { code: "budget-not-found" });
             if (downloadFails) throw new Error("budget not found");
         },
         getBudgets: async () => [{ name: "B", groupId: "g1" }, { name: "B", groupId: "g1", state: "remote" }],
@@ -101,6 +102,13 @@ test("connection and budget problems are ActualErrors", async () => {
         (e) => e instanceof ActualError && /Could not open the Actual budget/.test(e.message)
     );
     assert.equal(api.calls.at(-1)[0], "shutdown");
+});
+
+test("a budget that was deleted from the server gets a message that says what to do", async () => {
+    await assert.rejects(
+        createActualRunner({ dataRoot: dataRoot(), api: fakeApi({ downloadFails: "missing" }) }).withBudget("u1", creds, async () => {}),
+        (e) => e instanceof ActualError && /isn't on the server any more.*choose the new budget on Actual settings/.test(e.message)
+    );
 });
 
 test("listBudgets returns each budget once", async () => {

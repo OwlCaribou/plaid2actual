@@ -3,6 +3,18 @@ import { h, mount } from "../lib/dom.js";
 import { api } from "../lib/api.js";
 import { pageHeader, section, card, field, errorSlot, busy, toast, callout, confirmDialog, loading } from "../lib/ui.js";
 
+/**
+ * Names for the budget picker. Budgets with the same name get the end of their sync id added, so a deleted and
+ * recreated budget can be told apart from the old one.
+ * @param {{name: string, value: string}[]} budgets
+ * @returns {string[]} one label per budget, in order
+ */
+export function budgetLabels(budgets) {
+    const count = new Map();
+    for (const b of budgets) count.set(b.name, (count.get(b.name) ?? 0) + 1);
+    return budgets.map((b) => (count.get(b.name) > 1 ? `${b.name} (id ending ${b.value.slice(-6)})` : b.name));
+}
+
 export async function render(ctx) {
     const s = await api("GET", "/api/settings/actual");
 
@@ -80,16 +92,27 @@ function budgetPicker(ctx, s) {
             mount(wrap, current, callout("warn", h("p", {}, "This server has no budgets yet. Create one in Actual, then try again.")), h("button", { class: "btn btn--secondary", type: "button", onClick: load }, "Try again"));
             return;
         }
-        const select = h("select", {}, budgets.map((b) => h("option", { value: b.value, selected: b.value === s.budgetId }, b.name)));
+        // The saved budget may be gone (deleted, or deleted and recreated under the same name, which makes a new one).
+        const gone = Boolean(s.budgetId) && !budgets.some((b) => b.value === s.budgetId);
+        const labels = budgetLabels(budgets);
+        const select = h("select", {},
+            gone && h("option", { value: "", selected: true }, "Choose a budget…"),
+            budgets.map((b, i) => h("option", { value: b.value, selected: b.value === s.budgetId }, labels[i])));
         const save = h("button", { class: "btn btn--primary", type: "submit" }, "Use this budget");
         const form = h("form", { class: "form" },
-            callout("ok", h("p", {}, "Connected to your Actual server.")),
+            gone
+                ? callout("warn", h("p", {}, `Your saved budget "${s.budgetName || s.budgetId}" isn't on the server any more, so imports are failing. If you deleted it and made a new one, choose the new budget. Your account mappings will be cleared and each bank's full history imported into it.`))
+                : callout("ok", h("p", {}, "Connected to your Actual server.")),
             field({ id: "actual-budget", label: "Budget", control: select }),
             error.el,
             h("div", { class: "form__actions" }, save));
         form.addEventListener("submit", async (e) => {
             e.preventDefault();
             error.clear();
+            if (!select.value) {
+                error.show("Choose a budget.");
+                return;
+            }
             if (s.budgetId && select.value !== s.budgetId) {
                 const ok = await confirmDialog({
                     title: "Switch budget?",
@@ -108,7 +131,8 @@ function budgetPicker(ctx, s) {
                 }
             });
         });
-        mount(wrap, current, form);
+        // A budget that's gone isn't being imported into; the warning in the form says so.
+        mount(wrap, !gone && current, form);
     }
 
     load();

@@ -115,3 +115,12 @@ test("saving a mapping names the already imported banks whose newly chosen accou
     ];
     for (const [next, expected] of cases) assert.deepEqual(banksNeedingReimport(previous, next, banks), expected, JSON.stringify(next));
 });
+
+test("budgets with the same name are told apart in the picker", async () => {
+    const { budgetLabels } = await import("../public/views/actual-settings.js");
+    assert.deepEqual(budgetLabels([{ name: "Home", value: "aaa-111111" }, { name: "Work", value: "bbb-222222" }]), ["Home", "Work"]);
+    assert.deepEqual(
+        budgetLabels([{ name: "Xyz", value: "old-abc123" }, { name: "Xyz", value: "new-def456" }, { name: "Other", value: "zzz-999999" }]),
+        ["Xyz (id ending abc123)", "Xyz (id ending def456)", "Other"]
+    );
+});
