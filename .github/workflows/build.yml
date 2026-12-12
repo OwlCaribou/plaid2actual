@@ -41,35 +41,40 @@ jobs:
     # keys arrive empty. It's this repository's own workflow, from the same commit (main only, see above).
     secrets: inherit
 
-  build-and-push:
+  # One build per architecture, each on a runner of that architecture. (Building arm64 under emulation on the amd64
+  # runner crashed now and then with "Illegal instruction" during npm ci.) Each image is started as a smoke test
+  # before it is pushed, by digest only: nothing is tagged until both are good, in the next job.
+  build:
     needs: [tests, integration]
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       # The commit this workflow run was started on, the same one the tests ran against.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The arm64 image runs `npm ci` during the build, which needs emulation on the amd64 runner
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Build the image for this runner and start it before anything is published: a Dockerfile problem (a file
       # that isn't copied, a wrong entry point) passes every test, because the tests don't run the container.
-      # Only the amd64 image is started: the arm64 one is built under emulation below and isn't run here.
       - name: Build the image for a smoke test
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           load: true
           tags: plaid2actual:smoke
-          # Its own cache scope, so this amd64-only cache doesn't replace the multi-arch one used below.
-          cache-from: type=gha,scope=smoke
-          cache-to: type=gha,scope=smoke,mode=max
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
 
       - name: Smoke test the image
         run: |
@@ -102,14 +107,58 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push Docker image
+      # The same build again, from the cache the smoke test just filled: pushed by digest, with no tag yet.
+      - name: Push the image by digest
+        id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: owlcaribou/plaid2actual:dev
+          platforms: linux/${{ matrix.arch }}
           # The commit this image was built from; promote-latest.yml tags the release on it.
           labels: org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          outputs: type=image,name=owlcaribou/plaid2actual,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+
+      - name: Save the digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          digest="${{ steps.push.outputs.digest }}"
+          touch "$RUNNER_TEMP/digests/${digest#sha256:}"
+
+      - name: Upload the digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Both architectures built, started and pushed: now tag them together as dev (a multi-architecture image).
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Tag both images as dev
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          [ "$(ls | wc -l)" = "2" ] || { echo "::error::Expected a digest for each of the two architectures."; ls; exit 1; }
+          docker buildx imagetools create -t owlcaribou/plaid2actual:dev $(printf 'owlcaribou/plaid2actual@sha256:%s ' *)
+
+      - name: Show the result
+        run: docker buildx imagetools inspect owlcaribou/plaid2actual:dev
