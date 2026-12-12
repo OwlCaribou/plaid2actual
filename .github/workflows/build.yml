@@ -77,14 +77,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/p2a-config"
           # A fast health check, so the image's own HEALTHCHECK is tested too (it is every 30 s by default).
           docker run -d --name p2a-smoke -p 3000:3000 -v "$RUNNER_TEMP/p2a-config:/config" \
-            --health-interval 2s --health-start-period 1s --health-retries 5 plaid2actual:smoke
+            --health-interval 2s --health-start-period 30s --health-retries 5 plaid2actual:smoke
           for i in $(seq 1 45); do
             [ "$(docker inspect -f '{{.State.Running}}' p2a-smoke)" = "true" ] || fail "The container stopped."
-            health=$(docker inspect -f '{{.State.Health.Status}}' p2a-smoke)
+            health=$(docker inspect -f '{{.State.Health.Status}}' p2a-smoke 2>/dev/null) || fail "The image has no HEALTHCHECK."
             [ "$health" = "healthy" ] && break
             [ "$health" = "unhealthy" ] && fail "The container reports itself unhealthy."
             sleep 2
           done
+          health=$(docker inspect -f '{{.State.Health.Status}}' p2a-smoke)
           [ "$health" = "healthy" ] || fail "The container didn't become healthy."
           curl -sf http://127.0.0.1:3000/api/session | grep -q '"setupRequired":true' || fail "Unexpected session answer."
           curl -sf http://127.0.0.1:3000/ | grep -q '<title>plaid2actual</title>' || fail "The web page isn't served."
