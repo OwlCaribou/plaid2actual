@@ -75,6 +75,7 @@ Keep these in sync with any parameter changes:
 - The **Parameters** table in `README.md` (the only other place variables are documented)
 - Startup configuration problems (the config dir) throw `ConfigError` (exit code 2). Everything else is configured in the app; there are no user environment variables besides `DEBUG` (`PLAID2ACTUAL_TEST_PLAID_ENV` is a test-only exception, see Plaid usage).
 - New files needed at runtime must be added to the `Dockerfile` `COPY` and the `.dockerignore` allowlist.
+- Licensing: the project is GPL-3.0-only. Keep `LICENSE`, `NOTICE` (which carries the MIT notice for the actualplaid-derived code), the README License section and the `license` field in `package.json` and `package-lock.json` in step; `test/license.test.js` checks it. Never put the owner's name in them: the copyright holder is "plaid2actual contributors".
 
 plaid2actual only supports running in Docker. `PLAID2ACTUAL_CONFIG_DIR` is set to `/config` by the `Dockerfile`, and the app refuses to start without it. It is internal, not a user parameter: don't add it to the README or `docker-compose.yml`. Tests set it to a temp dir. Don't add ways to run the app outside the container (env files, configurable ports). Keep environment variables to a minimum; settings belong in the app.
 

@@ -4,6 +4,7 @@
 	"description": "Import transactions from your bank accounts into Actual Budget via the Plaid API",
 	"main": "src/index.js",
 	"author": "plaid2actual contributors",
+	"contributors": ["Luke Herrington (original actualplaid author)"],
 	"license": "GPL-3.0-only",
 	"engines": {
 		"node": ">=22"

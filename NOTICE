@@ -1,14 +1,13 @@
 plaid2actual is licensed under the GNU General Public License, version 3 only (see LICENSE).
 Copyright (c) 2026 plaid2actual contributors.
 
-Parts of plaid2actual come from actualplaid (https://github.com/youngcw/actualplaid) by Luke Herrington and
-its contributors. That project declared the MIT license in its package.json, without a separate license file.
+Parts of plaid2actual come from actualplaid (https://github.com/youngcw/actualplaid) by Luke Herrington. That project declared the MIT license in its package.json, without a separate license file.
 Their work stays available under these terms:
 
 MIT License
 
-Copyright (c) Luke Herrington and actualplaid contributors
-(The holder is taken from the author field of actualplaid's package.json. No year is given there, so none is stated here.)
+Copyright (c) Luke Herrington
+(The holder is the author named in actualplaid's package.json. No year is given there, so none is stated here.)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation
