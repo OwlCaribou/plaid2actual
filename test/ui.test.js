@@ -135,3 +135,9 @@ test("the saved budget counts as gone when it isn't on the server, even if the s
         ["", [], false],
     ]) assert.equal(budgetGone(saved, budgets), expected, JSON.stringify([saved, budgets]));
 });
+
+test("the browser's Link modes match the server's", async () => {
+    const { LinkMode: server } = await import("../src/service.js");
+    const { LinkMode: browser } = await import("../public/lib/plaid-link.js");
+    assert.deepEqual({ ...browser }, { ...server });
+});

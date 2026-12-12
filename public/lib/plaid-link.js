@@ -54,7 +54,7 @@ function runLink(token, receivedRedirectUri) {
 
 /**
  * Tell the server about a finished Link session.
- * @returns {Promise<{message: string, kind: "ok" | "info" | "danger"}>}
+ * @returns {Promise<{message: string, kind: string}>} kind is one of Kind (ok, info or danger here)
  */
 async function finish(pending, result) {
     if (pending.mode === LinkMode.UPDATE) {

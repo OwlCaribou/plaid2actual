@@ -74,7 +74,6 @@ export const RELINK_ERROR_CODES = new Set(["ITEM_LOGIN_REQUIRED", "PENDING_EXPIR
 
 const accountKey = (s) => (typeof s === "string" && s.trim() ? s.trim().toLowerCase() : null);
 
-// Compares by UTF-16 code unit, so the order is the same everywhere (unlike localeCompare).
 /**
  * Why a new bank login was refused as a possible duplicate of one already linked (see findDuplicateItem).
  * These cross from helpers.js to service.js (and the API), so name them once.
@@ -86,6 +85,7 @@ export const DuplicateReason = Object.freeze({
     UNVERIFIABLE: "unverifiable",
 });
 
+// Compares by UTF-16 code unit, so the order is the same everywhere (unlike localeCompare).
 const byCode = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**

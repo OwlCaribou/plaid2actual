@@ -116,7 +116,7 @@ function toastRegion() {
     return region;
 }
 
-/** A short message in the corner. kind: ok | danger | info */
+/** A short message in the corner. kind: Kind.OK or Kind.INFO (plain), or Kind.DANGER (red, stays longer). */
 export function toast(message, kind = Kind.OK) {
     const el = h("div", { class: `toast toast--${kind}`, role: kind === Kind.DANGER ? "alert" : "status" }, message);
     toastRegion().append(el);
