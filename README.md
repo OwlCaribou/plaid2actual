@@ -102,7 +102,7 @@ Linking OAuth banks from a desktop browser on `http://localhost` works without a
 ## Limitations
 
 - **Back up your Actual budget before the first import and before re-importing history** (Actual: Settings → Export data). Transactions you already had in Actual from another source (entered by hand, a file import, Actual's own bank sync) can't always be recognized, so if a start date is wrong they can end up duplicated.
-- The first import doesn't create a starting balance; add one manually in Actual. The balance check helps you find the right number.
+- The first import doesn't create a starting balance; add one manually in Actual and mark it cleared. The balance check only counts cleared transactions, and it helps you find the right number.
 - Right after linking, Plaid may still be fetching history. If an import says so, wait a few minutes and try again.
 - Investment accounts aren't supported (`/transactions/sync` doesn't cover them).
 - There is one account and no password reset, and the password is the only way to decrypt your saved credentials. If you lose it, delete `/config/db.json` and set everything up again (linked banks are lost, and on the Trial plan linking them again uses new connections).

@@ -118,7 +118,8 @@ export function createActualRunner({ dataRoot, api = actual }) {
  * cleared. Uncleared ones (pending at the bank, or entered by hand and not matched yet) aren't counted.
  */
 export async function getBalance(actualInstance, accountId) {
-    const today = new Date().toLocaleDateString("sv"); // YYYY-MM-DD in the local time zone
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const { data } = await actualInstance.aqlQuery(
         actualInstance.q("transactions").filter({ account: accountId, cleared: true, date: { $lte: today } }).calculate({ $sum: "$amount" })
     );
