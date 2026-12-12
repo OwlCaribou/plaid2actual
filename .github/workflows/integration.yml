@@ -6,10 +6,8 @@ name: Sandbox Integration Tests
 # (Settings → Environments), which should be restricted to the main branch. This workflow deliberately never runs on pull_request or
 # pull_request_target, so code from pull requests (including forks) can never run with the secrets.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
-  # Also run before every Docker build (build.yml), which only pushes an image if these pass. Deliberately no
+  # Runs before every Docker build (build.yml, on each push to main), which only pushes an image if these pass. Deliberately no
   # input to choose what to check out: these tests always run the commit of the run itself, so the sandbox
   # environment's "main only" rule really limits the secrets to code on main.
   workflow_call:

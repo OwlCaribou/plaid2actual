@@ -9,14 +9,7 @@ on:
         required: false
         default: ''
   workflow_dispatch:
-  push:
-    paths:
-      - '**.js'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'public/**'
-      - 'Dockerfile'
-      - '.github/workflows/tests.yml'
+  # Pushes to main are tested by build.yml, which calls this workflow before building.
   pull_request:
     paths:
       - '**.js'

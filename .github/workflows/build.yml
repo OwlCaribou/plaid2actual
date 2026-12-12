@@ -1,9 +1,21 @@
 name: Docker Build and Push
 
-# Tests, builds and pushes main as the dev image. Only main: the build runs the Sandbox integration tests,
-# and those must only ever run code from main (the sandbox environment's secrets are limited to main).
+# Every push to main: unit tests, then the Sandbox integration tests, and only if both pass, build and push that
+# commit as the dev image. Can also be started by hand (from main only). Only main: the build runs the Sandbox
+# integration tests, and those must only ever run code from main (the sandbox environment's secrets are limited
+# to main). Pushes that only change docs or screenshots don't build anything.
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
+
+# One build at a time, in order: a newer push waits instead of cancelling a build (or its tests) already running.
+concurrency:
+  group: docker-build
+  cancel-in-progress: false
 
 jobs:
   only-main:
