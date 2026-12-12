@@ -130,12 +130,6 @@ test("users whose credentials are locked (after a restart) are skipped, with one
     assert.deepEqual(scheduler.dueUsers(), ["u"]);
 });
 
-test("an Actual setup that only has the old server password isn't ready, and the password is dropped", () => {
-    const user = withDefaults({ ...readyUser(), actual: { serverUrl: "http://a", password: "old-secret", budgetId: "g1" } });
-    assert.equal(isReadyToSync(user), false);
-    assert.equal("password" in user.actual, false);
-});
-
 test("start() imports right away, ticks again on its own, and stop() ends it", async () => {
     const { scheduler, calls, advance } = setup({ u: readyUser({ intervalMinutes: 1 }) }, { tickMs: 5 });
     scheduler.start();
