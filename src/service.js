@@ -118,7 +118,7 @@ function duplicateMessage({ reason, account, previously, alsoUnloaded }, bank) {
     }
 }
 
-export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = "production" }) {
+export function createService({ db, keys, actual, plaidFactory = createPlaidClient, clock = () => new Date(), plaidEnv = PlaidEnv.PRODUCTION }) {
     // Always Production for users. Only tests pass PlaidEnv.SANDBOX (there is deliberately no setting or env var for it).
     if (!PLAID_ENVS.includes(plaidEnv)) throw new Error(`Unknown Plaid environment: ${plaidEnv}`);
     const running = new Set();
